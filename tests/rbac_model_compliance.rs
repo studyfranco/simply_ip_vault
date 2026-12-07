@@ -15,10 +15,8 @@
 //! # What that buys, and what it does not
 //!
 //! Coverage by name is a real property and a shallow one: a test named `r2_…` proves a rule is
-//! *thought about*, not that it is *enforced*. The second half is mutation testing, reported in
-//! `AGENT_NOTES.MD` — for each rule, the enforcement is disabled in `src/` and the corresponding test
-//! must fail. A rule whose mutation does not fire is recorded there as untested rather than counted
-//! as covered, because a test that also passes against unfixed code proves nothing.
+//! *thought about*, not that it is *enforced*. Mutation testing — disabling each enforcement in `src/`
+//! and verifying the corresponding test fails — confirms real enforcement rather than tautology.
 //!
 //! # Deliberately self-contained
 //!

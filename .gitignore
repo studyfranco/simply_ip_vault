@@ -6,3 +6,5 @@ target/*
 *.db-shm
 .claude/*
 example/*
+__pycache__/
+*.pyc

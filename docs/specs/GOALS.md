@@ -25,8 +25,8 @@ Attach the vault to `ext` only if outbound webhooks or remote peering require eg
 
 - Sign authenticated requests using CANONICAL_V1 HMAC-SHA256. The single-use replay guard rejects reuse of an accepted signature within its validity window.
 - Seal secrets at rest with XChaCha20-Poly1305.
-- Enforce scoped permissions and lifecycle ownership as specified in [the RBAC model](RBAC_MODEL.md).
+- Enforce scoped permissions and lifecycle ownership as specified in [the RBAC model](../contracts/RBAC_MODEL.md).
 - Apply SSRF protection to outbound webhook requests.
 - Build database queries with SeaORM and SeaQuery, with zero raw SQL apart from the existing constant readiness probe.
 - Forbid unsafe Rust and require `cargo audit --deny warnings` with zero ignored advisories.
-- Operate and integrate via [the in-repo agent skill](.agents/skills/use-ip-vault/SKILL.md).
+- Operate and integrate via [the in-repo agent skill](../../.agents/skills/use-ip-vault/SKILL.md) and review the [documentation index](../INDEX.md).

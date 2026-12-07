@@ -36,12 +36,22 @@ fn collect_files(dir: &Path, extensions: &[&str], recursive: bool, paths: &mut V
                 .expect("file type must be readable")
                 .is_dir()
         {
+            if matches!(
+                entry.file_name().to_str(),
+                Some(".git" | ".claude" | "target" | "vendor" | "__pycache__" | "example")
+            ) {
+                continue;
+            }
             collect_files(&path, extensions, recursive, paths);
         } else if extensions.is_empty()
             || path
                 .extension()
                 .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| extensions.contains(&ext))
+                .is_some_and(|ext| {
+                    extensions
+                        .iter()
+                        .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+                })
         {
             paths.push(
                 path.strip_prefix(repo_path(""))
@@ -427,9 +437,8 @@ fn the_production_check_rejects_forbidden_code_and_ignores_literals_and_comments
 /// inside the query builder: it splices an uninterpreted fragment into a statement, so it carries
 /// exactly the injection risk the builder otherwise removes.
 ///
-/// Ported and strengthened from `example/simply_ip_vault`'s `tests/source_hygiene.rs` (2026-08-17
-/// peer test-harness audit — see `AGENT_NOTES.MD`): the original version here matched only the
-/// bare marker list. Vault's version additionally scans for the *shape* of hand-written DML inside
+/// Ported and strengthened across ecosystem test-harness convergence: the original version here
+/// matched only the bare marker list. This suite additionally scans for hand-written DML inside
 /// string literals (below) and pins the allowlist to a documented, freshness-checked reason per
 /// entry, after its own predecessors shipped broken twice — see vault's module doc comment.
 const RAW_SQL_MARKERS: &[&str] = &[
@@ -1938,7 +1947,19 @@ fn audit_checks_have_no_advisory_exceptions() {
 
 #[test]
 fn goals_use_documentation_addresses_and_domains() {
-    let source = read("GOALS.md");
+    let source = read("docs/specs/GOALS.md");
+
+    for doc in ["README.md", "AGENT.MD"] {
+        let top: String = read(doc).lines().take(10).collect::<Vec<_>>().join("\n");
+        assert!(
+            top.contains("(docs/specs/GOALS.md)"),
+            "{doc} must link docs/specs/GOALS.md within the first 10 lines"
+        );
+        assert!(
+            top.contains("(docs/INDEX.md)"),
+            "{doc} must link docs/INDEX.md within the first 10 lines"
+        );
+    }
 
     for token in
         source.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '_')))
@@ -1949,19 +1970,20 @@ fn goals_use_documentation_addresses_and_domains() {
             let [a, b, c, _] = ip.octets();
             assert!(
                 matches!((a, b, c), (192, 0, 2) | (198, 51, 100) | (203, 0, 113)),
-                "GOALS.md contains a non-documentation IP: {ip}"
+                "docs/specs/GOALS.md contains a non-documentation IP: {ip}"
             );
         } else if token.parse::<std::net::Ipv6Addr>().is_ok() {
-            panic!("GOALS.md contains an IPv6 address: {token}");
+            panic!("docs/specs/GOALS.md contains an IPv6 address: {token}");
         } else if host.contains('.') {
             let host = host.to_ascii_lowercase();
             assert!(
                 host.ends_with(".example.test")
                     || host.ends_with(".example.com")
-                    || (host == "rbac_model.md" && source.contains("(RBAC_MODEL.md)"))
+                    || (host == "rbac_model.md" && source.contains("../contracts/RBAC_MODEL.md"))
+                    || (host == "index.md" && source.contains("../INDEX.md"))
                     || (host == "skill.md"
-                        && source.contains("(.agents/skills/use-ip-vault/SKILL.md)")),
-                "GOALS.md contains a non-documentation domain: {host}"
+                        && source.contains(".agents/skills/use-ip-vault/SKILL.md)")),
+                "docs/specs/GOALS.md contains a non-documentation domain: {host}"
             );
         }
     }
@@ -1992,18 +2014,17 @@ fn in_repo_agent_skill_is_valid_linked_and_free_of_prod_leakage() {
         "SKILL.md frontmatter must declare a non-empty `description:`"
     );
 
-    assert!(
-        read("AGENT.MD").contains(skill_path),
-        "AGENT.MD must link {skill_path}"
-    );
-    assert!(
-        read("README.md").contains(skill_path),
-        "README.md must link {skill_path}"
-    );
-    assert!(
-        read("GOALS.md").contains(skill_path),
-        "GOALS.md must link {skill_path}"
-    );
+    for doc in [
+        "AGENT.MD",
+        "README.md",
+        "docs/specs/GOALS.md",
+        "docs/INDEX.md",
+    ] {
+        assert!(
+            read(doc).contains(skill_path),
+            "{doc} must link {skill_path}"
+        );
+    }
 
     // Zero production IP/domain leakage: every IPv4/IPv6 literal in SKILL.md must be RFC 5737 /
     // RFC 3849 / RFC 1918-free documentation space, and any host-like token must be a doc domain
@@ -2045,4 +2066,133 @@ fn in_repo_agent_skill_is_valid_linked_and_free_of_prod_leakage() {
             );
         }
     }
+}
+
+fn is_forbidden_working_markdown(path: &Path) -> bool {
+    if !path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
+    {
+        return false;
+    }
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "AGENT_NOTES"
+            | "RESEARCH_BRIEF"
+            | "NOTES"
+            | "REPORT"
+            | "SCRATCH"
+            | "SECURITY_COMPARISON_REPORT"
+            | "STRUCTURAL_CONVERGENCE_REPORT"
+    ) || upper.starts_with("BENCHMARK_")
+        || upper.starts_with("AUDIT_")
+        || upper.ends_with("_REPORT")
+        || upper.ends_with("_NOTES")
+        || upper.ends_with("_PLAN")
+}
+
+fn docs_index_missing_entries(index_text: &str, doc_paths: &[String]) -> Vec<String> {
+    doc_paths
+        .iter()
+        .filter_map(|path| {
+            if path == "docs/INDEX.md" {
+                return None;
+            }
+            let rel = path.strip_prefix("docs/").unwrap_or(path);
+            (!index_text.contains(rel)).then(|| rel.to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn root_has_only_canonical_markdown_and_no_working_reports() {
+    let mut root_mds = files(".", &["md", "markdown"], false);
+    root_mds.sort();
+    assert_eq!(
+        root_mds,
+        vec!["AGENT.MD", "README.md"],
+        "repository root may only contain AGENT.MD and README.md; move durable docs under docs/"
+    );
+
+    for path in files(".", &["md", "markdown"], true) {
+        assert!(
+            !is_forbidden_working_markdown(Path::new(&path)),
+            "working/scratch markdown must not live in git: {path}"
+        );
+    }
+
+    for required in [
+        "docs/INDEX.md",
+        "docs/specs/GOALS.md",
+        "docs/specs/FEATURES.md",
+        "docs/contracts/API_REFERENCE.md",
+        "docs/contracts/RBAC_MODEL.md",
+        "docs/contracts/SCHEMA.MD",
+        "docs/contracts/UI_CONTRACT.md",
+        "docs/architecture/FILE_MAP.MD",
+    ] {
+        assert!(repo_path(required).is_file(), "missing {required}");
+    }
+
+    let docs_files = files("docs", &["md", "markdown"], true);
+    let missing = docs_index_missing_entries(&read("docs/INDEX.md"), &docs_files);
+    assert_eq!(
+        missing,
+        Vec::<String>::new(),
+        "every durable document under docs/ must be indexed in docs/INDEX.md"
+    );
+}
+
+#[test]
+fn documentation_hygiene_rejects_working_reports_and_unindexed_docs() {
+    for forbidden in [
+        "AGENT_NOTES.MD",
+        "NOTES.Md",
+        "REPORT.markdown",
+        "SECURITY_COMPARISON_REPORT.md",
+        "STRUCTURAL_CONVERGENCE_REPORT.md",
+        "RESEARCH_BRIEF.md",
+        "BENCHMARK_VERIFICATION.md",
+        "docs/AUDIT_REPORT.md",
+        "src/SESSION_NOTES.Md",
+        ".github/ROLLOUT_PLAN.markdown",
+    ] {
+        assert!(
+            is_forbidden_working_markdown(Path::new(forbidden)),
+            "{forbidden} must be rejected as a working markdown artifact"
+        );
+    }
+    for allowed in [
+        "README.md",
+        "AGENT.MD",
+        "docs/INDEX.md",
+        "docs/specs/GOALS.md",
+        "docs/specs/FEATURES.md",
+        "docs/contracts/API_REFERENCE.md",
+        "docs/contracts/RBAC_MODEL.md",
+        "docs/contracts/SCHEMA.MD",
+        "docs/contracts/UI_CONTRACT.md",
+        "docs/architecture/FILE_MAP.MD",
+    ] {
+        assert!(
+            !is_forbidden_working_markdown(Path::new(allowed)),
+            "{allowed} is a canonical STDD document and must be allowed"
+        );
+    }
+    assert_eq!(
+        docs_index_missing_entries(
+            "- [GOALS](specs/GOALS.md)",
+            &[
+                "docs/INDEX.md".to_owned(),
+                "docs/specs/GOALS.md".to_owned(),
+                "docs/specs/FEATURES.md".to_owned(),
+            ],
+        ),
+        vec!["specs/FEATURES.md"]
+    );
 }

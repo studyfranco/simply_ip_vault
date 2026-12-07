@@ -89,7 +89,7 @@ pub async fn health_check() -> impl IntoResponse {
 /// > `SELECT 1`; this service uses a typed SeaORM query, because `verify_convergence.sh` bans raw SQL
 /// > for DML anywhere in `src/` and an allowlisted exception would be a hole in a gate that is worth
 /// > more than the one saved query. The peer also does not check the Master pin. Both differences
-/// > make this side stricter, and both are recorded in `AGENT_NOTES.MD`.
+/// > intentionally make this side stricter.
 pub async fn readiness_check(State(state): State<AppState>) -> impl IntoResponse {
     if let Err(e) = crate::entities::prelude::ApiKey::find()
         .select_only()

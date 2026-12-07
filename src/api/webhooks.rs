@@ -934,7 +934,7 @@ pub async fn list_webhooks(
     // that over.
     //
     // Pre-migration rows carry `owner_key_id = NULL` and so appear to nobody but the master until
-    // reassigned — the deliberate consequence of the null backfill, recorded in AGENT_NOTES.MD.
+    // reassigned — the deliberate consequence of the null backfill.
     let mut query = WebhookConfig::find();
     if !key.is_master {
         query = query.filter(webhook_config::Column::OwnerKeyId.eq(key.id));

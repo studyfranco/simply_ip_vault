@@ -540,8 +540,7 @@ pub struct InvalidInitialMasterKey {
 /// Checked before any of it reaches the database, so a rejected key never becomes the master row.
 ///
 /// > **Deliberate divergence.** `simply_hook_executor` accepts any non-empty
-/// > `INITIAL_MASTER_KEY`. This service is stricter on purpose, and the asymmetry is recorded in
-/// > `AGENT_NOTES.MD` rather than being converged away.
+/// > `INITIAL_MASTER_KEY`. This service stays stricter on purpose rather than converging away.
 ///
 /// # Errors
 ///
@@ -1991,8 +1990,8 @@ mod tests {
         );
     }
 
-    /// The four `DATABASE_*_ENV` constants are exactly the names `AGENT_NOTES.MD` and `db.rs`'s
-    /// module header document, and exactly the names `scripts/test_e2e.sh` sets when it boots a
+    /// The four `DATABASE_*_ENV` constants match what `db.rs`'s
+    /// module header documents, and what `scripts/test_e2e.sh` sets when it boots a
     /// throwaway instance to prove these are read without aborting startup. A rename here that is
     /// not mirrored in either of those two places would desynchronise silently — this pins the
     /// three-way agreement's vault-side half.

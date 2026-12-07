@@ -13,8 +13,8 @@
 # `ProxySpec`, comment wording) so that only behavioural divergence surfaces.
 #
 # WHAT IT DOES NOT DO: decide whether a divergence is wrong. Several are deliberate and documented —
-# most importantly the authentication posture, which is asymmetric by design (see AGENT_NOTES.MD,
-# "Convergence Parity Check"). A reported difference is a prompt to check the rationale, not a bug.
+# most importantly the authentication posture, which is asymmetric by design (documented in Pillar 5
+# below), not unintentional drift. A reported difference is a prompt to check the rationale, not a bug.
 #
 # Usage:
 #   scripts/verify_convergence.sh            # summary, exit 1 on unexpected divergence
@@ -193,12 +193,12 @@ compare_fn() {
     fi
 }
 
-# Asserts that a pattern appears in one of our files. Used for invariants that are a property of the
-# file rather than of a single function.
+# Asserts that a pattern appears in one of our files (normalized for rustfmt multi-line wrapping).
 # Usage: assert_present LABEL FILE PATTERN
 assert_present() {
     local label="$1" file="$2" pattern="$3"
-    if grep -qE "$pattern" "$PROJECT_ROOT/$file" 2>/dev/null; then
+    if grep -qE "$pattern" "$PROJECT_ROOT/$file" 2>/dev/null \
+        || tr '\n\r\t' '   ' < "$PROJECT_ROOT/$file" 2>/dev/null | sed -E 's/ +/ /g; s/ \././g; s/\. /./g; s/\( /\(/g' | grep -qE "$pattern"; then
         echo "  ${GREEN}✓ PRESENT${RESET} $label"
         MATCH_COUNT=$((MATCH_COUNT + 1))
     else
@@ -234,7 +234,7 @@ echo
 
 # ─────────────────────────────────────────────────────────────
 echo "${BOLD}Pillar 0 — Canonical specification${RESET}"
-# `RBAC_MODEL.md` is the single source of truth for the authorization model, and its whole value
+# `docs/contracts/RBAC_MODEL.md` is the single source of truth for the authorization model, and its whole value
 # rests on being the *same* document in both trees. A specification that has drifted is worse than no
 # specification: each side would keep converging against its own copy and call the result agreement.
 #
@@ -247,8 +247,8 @@ echo "${BOLD}Pillar 0 — Canonical specification${RESET}"
 # Both mount points are accepted: the peer repository may be checked out at `example/` (its own root)
 # or at `example/simply_hook_executor/` (nested), and the check should not depend on which.
 check_spec_parity() {
-    local label="RBAC_MODEL.md is byte-identical across services"
-    local ours="$PROJECT_ROOT/RBAC_MODEL.md"
+    local label="docs/contracts/RBAC_MODEL.md is byte-identical across services"
+    local ours="$PROJECT_ROOT/docs/contracts/RBAC_MODEL.md"
 
     if [ ! -f "$ours" ]; then
         echo "  ${RED}✗ MISSING${RESET} $label — $ours does not exist"
@@ -257,7 +257,11 @@ check_spec_parity() {
     fi
 
     local peer_spec=""
-    for candidate in "$PEER_ROOT/RBAC_MODEL.md" "$PROJECT_ROOT/example/RBAC_MODEL.md"; do
+    for candidate in \
+        "$PEER_ROOT/docs/contracts/RBAC_MODEL.md" \
+        "$PEER_ROOT/RBAC_MODEL.md" \
+        "$PROJECT_ROOT/example/docs/contracts/RBAC_MODEL.md" \
+        "$PROJECT_ROOT/example/RBAC_MODEL.md"; do
         if [ -f "$candidate" ]; then
             peer_spec="$candidate"
             break
@@ -269,7 +273,7 @@ check_spec_parity() {
     # check red for a condition the peer alone can fix.
     if [ -z "$peer_spec" ]; then
         echo "  ${YELLOW}~ ABSENT${RESET}  $label — the peer has no RBAC_MODEL.md yet"
-        echo "             copy $ours into the peer repository root to enable this check"
+        echo "             copy $ours into the peer repository to enable this check"
         EXPECTED_COUNT=$((EXPECTED_COUNT + 1))
         return
     fi
@@ -292,7 +296,7 @@ check_spec_parity() {
 }
 check_spec_parity
 
-# Rule coverage: every rule and section in RBAC_MODEL.md must have at least one compliance test.
+# Rule coverage: every rule and section in docs/contracts/RBAC_MODEL.md must have at least one compliance test.
 #
 # Byte-identity proves the two services agree on *what the specification says*. It says nothing about
 # whether either of them enforces it. This check closes the other half locally: `tests/rbac_model_compliance.rs`
@@ -300,13 +304,12 @@ check_spec_parity
 # missing prefix and shows up here rather than in an incident.
 #
 # Deliberately shallow, and it says so: a test named `r2_…` proves a rule was thought about, not that
-# it is enforced. Mutation testing is what proves the second half, and its results live in
-# AGENT_NOTES.MD — a rule whose mutation does not fire is recorded there as untested rather than
-# counted as covered. This check is the tripwire for the case mutation testing cannot catch, which is
-# a rule nobody wrote a test for at all.
+# it is enforced. Mutation testing proves the second half — disabling each enforcement and confirming
+# the compliance test fails. This check is the tripwire for the case mutation testing cannot catch,
+# which is a rule nobody wrote a test for at all.
 check_rule_coverage() {
     local suite="$PROJECT_ROOT/tests/rbac_model_compliance.rs"
-    local label="every RBAC_MODEL.md rule has a compliance test"
+    local label="every docs/contracts/RBAC_MODEL.md rule has a compliance test"
 
     if [ ! -f "$suite" ]; then
         echo "  ${RED}✗ MISSING${RESET} $label — $suite does not exist"
@@ -475,9 +478,9 @@ assert_present "a key claiming master is demoted unless it is the pinned one" \
 # prevent, and it caught this change correctly.
 assert_present "the §5 uniqueness index is re-checked at runtime, not just in the migration" \
     "src/master.rs" "has_index\(db, API_KEYS_TABLE, MASTER_MARKER_INDEX\)"
-# And the check must be backend-agnostic, since the version it replaced was not.
+# And the check delegates through `crate::db::has_index` (SeaORM `SchemaManager::has_index`) cleanly across backends.
 assert_present "the runtime index check works on every supported backend" \
-    "src/db.rs" "fn index_catalog_query"
+    "src/db.rs" "SchemaManager::new\(db\)\.has_index"
 
 # The demotion must stay in exactly one place. A second copy is not a redundancy — it is a second
 # thing to keep correct, and the one that gets it wrong is invisible because the other still works.
@@ -800,8 +803,7 @@ echo "           not away: it used to sit on api_keys.hmac_mode (a per-key choic
 echo "           CANONICAL_V1-only); it now sits on hooks.auth_mode — a per-hook door that lets the"
 echo "           three routes that actually invoke a hook (execute/test/webhook alias) accept a"
 echo "           keyless caller when that specific hook opts in (HMAC_ONLY/NONE), while every other"
-echo "           route keeps requiring a key exactly as before. This asymmetry is intentional — see"
-echo "           AGENT_NOTES.MD, Convergence Parity Check."
+echo "           route keeps requiring a key exactly as before. This asymmetry is intentional."
 # What must hold on *this* service is that there is no way to opt out — no per-key HMAC mode ever
 # existed here, and there is no per-hook (or per-resource) equivalent either: unlike the peer,
 # nothing in this service's outbound webhook or inbound API model has ever had a keyless door.

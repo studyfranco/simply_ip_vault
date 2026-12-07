@@ -60,12 +60,8 @@ body {
 
 /* ─── Layout ────────────────────────────────────────────── */
 
-/* Fluid up to a generous cap rather than a fixed 1280px: on anything narrower than the cap the
-   container simply fills the viewport (minus the clamped side padding below), so a 1440px/1920px
-   display is not left with hundreds of pixels of dead margin either side. The cap itself (1800px)
-   stops content over-stretching into unreadable full-bleed rows on a truly ultra-wide (3440px+)
-   display — fluid does not mean unbounded. Converged with `simply_hook_executor`, this ecosystem's
-   gold-standard peer (`AGENT.MD`), which made this same change first. */
+/* Fluid `max-width: min(2400px, 96vw)` container with clamped responsive padding, keeping wide
+   tables comfortable on large displays while scaling cleanly down to phones. */
 .container {
     max-width: min(2400px, 96vw);
     width: 100%;
@@ -107,8 +103,8 @@ body {
 }
 
 .login-card {
-    background-color: var(--bg-card);
-    border: 1px solid var(--border);
+    background-color: #383e45;
+    border: 1px solid #565b63;
     border-radius: var(--radius-lg);
     padding: 2.5rem 2rem;
     margin: auto;
@@ -246,11 +242,9 @@ body {
 @keyframes fadeIn {
     from {
         opacity: 0;
-        transform: translateY(6px);
     }
     to {
         opacity: 1;
-        transform: translateY(0);
     }
 }
 
@@ -1057,14 +1051,7 @@ body {
     border: 1px solid rgba(231, 76, 60, 0.45);
 }
 
-/* ─── RBAC tier badges ──────────────────────────────────────
-   Master / Parent / Daughter, per RBAC_MODEL.md §2. Coloured by authority rather than by mood: the
-   three share one shape and differ only in hue and weight, so a row's tier is readable at a glance
-   without any one of them looking like a warning. Daughter is the common case and is deliberately
-   the quietest — most keys are Daughters, and a list where every row shouts reads as noise.
-
-   `badge-tier` also styles the header chip showing the signed-in key's own tier, which is why the
-   border is solid enough to stand alone outside a table cell. */
+/* ─── RBAC tier badges (keys table rows, per docs/contracts/RBAC_MODEL.md §2) ─────────────── */
 .badge-tier {
     background-color: rgba(189, 195, 199, 0.1);
     color: var(--text-muted);
@@ -1087,6 +1074,54 @@ body {
     background-color: rgba(189, 195, 199, 0.1);
     color: var(--text-muted);
     border: 1px solid var(--border);
+}
+
+/* Header identity pill for #current-key-tier */
+.identity-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.3rem 0.75rem;
+    border-radius: 100px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    background-color: rgba(61, 174, 233, 0.12);
+    color: var(--highlight);
+    border: 1px solid rgba(61, 174, 233, 0.3);
+    white-space: nowrap;
+}
+
+.identity-pill-master {
+    background-color: rgba(28, 220, 154, 0.15);
+    color: var(--accent);
+    border-color: rgba(28, 220, 154, 0.35);
+}
+
+.identity-pill-parent {
+    background-color: rgba(61, 174, 233, 0.15);
+    color: var(--highlight);
+    border-color: rgba(61, 174, 233, 0.35);
+}
+
+.identity-pill-daughter {
+    background-color: rgba(161, 169, 177, 0.12);
+    color: var(--text-muted);
+    border-color: rgba(161, 169, 177, 0.3);
+}
+
+.identity-pill-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: currentColor;
+    flex-shrink: 0;
+}
+
+.identity-pill-name {
+    color: var(--text-main);
+    font-weight: 500;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
 }
 
 /* Explanatory text shown in place of Master-only toggles a Parent may not use. Styled as guidance
@@ -1702,6 +1737,8 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
    roughly 1.6x the previous hard cap and, unlike that cap, is actually reachable by scaling rather
    than being the *only* value wide viewports ever saw. */
 .modal-card {
+    background-color: #383e45;
+    border: 1px solid #565b63;
     width: 100%;
     max-width: clamp(520px, 46vw, 860px);
     box-shadow: var(--shadow-lg);
@@ -1749,8 +1786,6 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
     max-width: clamp(720px, 64vw, 1040px);
     max-height: calc(100vh - 3rem);
     overflow-y: auto;
-    background-color: #383e45;
-    border: 1px solid #565b63;
 }
 
 .modal-card-form :is(.input-field, select, textarea, input[type="checkbox"], .checkmark) {

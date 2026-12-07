@@ -405,8 +405,8 @@ access to any webhook's delivery history, owned or not. This is a narrower rule 
 peer's own `can_view_execution` grant (`RBAC_MODEL.md` documents "Execution record" as
 `simply_hook_executor`'s creator-private entity, and that service adds a dedicated per-hook
 `can_view_execution` permission verb) — `simply_ip_vault` does not have an equivalent verb, and
-ownership is the only path to visibility here. Documented as a deliberate divergence, the same way
-Pillar 5's authentication-posture asymmetry is (`AGENT_NOTES.MD`, "Convergence Parity Check").
+ownership is the only path to visibility here — a deliberate design divergence alongside
+Pillar 5's authentication-posture asymmetry (`AGENT.MD` § Peer Repository Synchronization).
 
 ---
 

@@ -1,4 +1,4 @@
-[Project goals and onboarding](GOALS.md)
+[Project goals and onboarding](docs/specs/GOALS.md) · [Documentation index](docs/INDEX.md) · [Operator agent skill](.agents/skills/use-ip-vault/SKILL.md)
 
 # simply_ip_vault
 
@@ -344,25 +344,31 @@ Three pairs of names are worth disambiguating before reading:
   in `support.rs` inspects who is calling or returns a refusal that depends on the caller. A helper
   that starts deciding belongs in `guards.rs`.
 
-`FILE_MAP.MD` documents every file's role, its primary exports, and the reasoning behind its
+[`docs/architecture/FILE_MAP.MD`](docs/architecture/FILE_MAP.MD) documents every file's role, its primary exports, and the reasoning behind its
 boundaries — including what each file must deliberately *not* contain.
 
 ## Development
 
 ```bash
 cargo check --all-targets            # compile everything, including tests
-cargo test                           # integration tests, run against sqlite::memory:
+cargo test --locked                  # unit + integration + source_hygiene tests
 cargo clippy --all-targets -- -D warnings
+./scripts/pre_push.sh                # fmt, clippy, workspace tests, cargo audit, REQ traceability
+./scripts/verify_req_traceability.sh # 100% REQ-001..REQ-015 mapping & CI 4-stage gate check
+PYTHONDONTWRITEBYTECODE=1 CHROMIUM_NO_SANDBOX=1 python3 -B tests_blackbox/run_blackbox.py --build
+./scripts/test_e2e.sh                # full binary + curl + live mock/peer E2E gate
 ```
 
 Integration tests live in `tests/` and spin up a fresh in-memory SQLite database per test — no
 external services required.
 
-See `AGENT.MD` for the full architectural/security ruleset this project is built and audited
-against, `FILE_MAP.MD` for a file-by-file map of `src/`, `SCHEMA.MD` for the database schema,
-`RBAC_MODEL.md` for the normative authorization specification (shared byte-identically with
-`simply_hook_executor`), [the in-repo agent skill](.agents/skills/use-ip-vault/SKILL.md) for API
-operation recipes, and `AGENT_NOTES.MD` for the running audit worklog.
+See [`AGENT.MD`](AGENT.MD) for the architectural/security ruleset, [`docs/INDEX.md`](docs/INDEX.md)
+for the indexed documentation tree, [`docs/specs/FEATURES.md`](docs/specs/FEATURES.md) for
+normative requirements, [`docs/architecture/FILE_MAP.MD`](docs/architecture/FILE_MAP.MD) for the source map,
+[`docs/contracts/SCHEMA.MD`](docs/contracts/SCHEMA.MD) for the database schema,
+[`docs/contracts/RBAC_MODEL.md`](docs/contracts/RBAC_MODEL.md) for the authorization specification (shared byte-identically with
+`simply_hook_executor`), [`docs/contracts/UI_CONTRACT.md`](docs/contracts/UI_CONTRACT.md) for Breeze Dark dashboard invariants, and
+[the in-repo agent skill](.agents/skills/use-ip-vault/SKILL.md) for API recipes. Working session logs stay off-repo outside Git.
 
 ## License
 

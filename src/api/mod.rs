@@ -8,8 +8,7 @@
 //!
 //! # Layout
 //!
-//! This was one 3,674-line file until the split recorded in `AGENT_NOTES.MD`. It is divided by
-//! *domain*, with two modules that exist for structural reasons rather than domain ones:
+//! Divided by *domain*, with two modules that exist for structural reasons rather than domain ones:
 //!
 //! | Module | Holds |
 //! | :--- | :--- |

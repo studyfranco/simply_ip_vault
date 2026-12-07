@@ -44,9 +44,8 @@ use simply_ip_vault::{create_app, crypto, migration, state::AppState};
 //
 // Self-contained, matching the convention every other suite here follows: a refactor of one suite's
 // fixtures can never silently weaken another's. The peer factored these into `tests/common/mod.rs`;
-// that is cleaner in the abstract and is recorded as a recommendation in `AGENT_NOTES.MD` rather than
-// applied, because consolidating six suites is mechanical churn across 284 passing tests with no
-// behavioural gain.
+// that is cleaner in the abstract but consolidating six suites is mechanical churn across 284
+// passing tests with no behavioural gain.
 
 async fn setup_test_db() -> DatabaseConnection {
     let db = Database::connect("sqlite::memory:").await.unwrap();

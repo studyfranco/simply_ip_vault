@@ -950,7 +950,7 @@ class FirewallClient {
     }
 
     /**
-     * The RBAC tier of a key, as `RBAC_MODEL.md` defines it.
+     * The RBAC tier of a key, as `docs/contracts/RBAC_MODEL.md` defines it.
      *
      * Three tiers, and the boundary between the lower two is a single flag:
      *   - **Master**  — `is_master`. Exactly one exists (§5), and it is pinned at startup, so a row
@@ -1070,12 +1070,23 @@ class FirewallClient {
             if (!allowed) document.getElementById(`${id}-modal`).classList.add('hidden');
         }
 
-        // ── Tier badge for the signed-in key ────────────────────────────────
+        // ── Tier pill for the signed-in key ─────────────────────────────────
         const tier = this.keyTier(p);
         const banner = document.getElementById('current-key-tier');
         if (banner) {
-            banner.className = `badge badge-tier badge-tier-${tier}${tier === 'master' ? ' badge-scope-master' : ''}`;
-            banner.textContent = tier.charAt(0).toUpperCase() + tier.slice(1);
+            banner.className = `identity-pill identity-pill-${tier}`;
+            const dot = document.createElement('span');
+            dot.className = 'identity-pill-dot';
+            const label = document.createElement('span');
+            label.textContent = tier.toUpperCase();
+            const children = [dot, label];
+            if (p.name) {
+                const nameEl = document.createElement('span');
+                nameEl.className = 'identity-pill-name';
+                nameEl.textContent = p.name;
+                children.push(nameEl);
+            }
+            banner.replaceChildren(...children);
             banner.title = {
                 master: 'The Master key: full access, unique, and pinned at startup.',
                 parent: 'A Parent key: may create Daughter keys, but cannot grant global scopes (R4).',
@@ -1962,7 +1973,7 @@ class FirewallClient {
             return;
         }
 
-        // A key may arrive in either of the two shapes RBAC_MODEL.md §4 allows: "full" for the
+        // A key may arrive in either of the two shapes docs/contracts/RBAC_MODEL.md §4 allows: "full" for the
         // caller's own subtree, "minimal" for a key visible only because it shares a group the caller
         // manages. The minimal shape carries id, name and that key's rights on the shared groups —
         // no bound_ips, no global flags — and the credential operations are not available on it,
@@ -2077,7 +2088,7 @@ class FirewallClient {
      *
      * **One level of children only**, not a full recursive descendant tree — mirroring
      * `simply_hook_executor`'s own lineage view. A full subtree is not guaranteed visible from the
-     * middle of it: `RBAC_MODEL.md` §4's "own subtree in full" is scoped to keys *the caller*
+     * middle of it: `docs/contracts/RBAC_MODEL.md` §4's "own subtree in full" is scoped to keys *the caller*
      * created, not to every descendant of an arbitrary key the caller can merely see.
      *
      * **Ghost ancestors.** Walking `parent_key_id` upward can reach an id this caller's own listing
@@ -2623,7 +2634,7 @@ class FirewallClient {
         const payload = {
             name: document.getElementById('apikey-name').value.trim(),
             bound_ips: document.getElementById('apikey-bound-ips').value.trim() || null,
-            // No `is_master`: master status is established at bootstrap only (RBAC_MODEL.md §5). The
+            // No `is_master`: master status is established at bootstrap only (docs/contracts/RBAC_MODEL.md §5). The
             // field is not on the payload type at all and the struct denies unknown fields, so
             // sending it is a 400 — not a silently ignored no-op.
         };

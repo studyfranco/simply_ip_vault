@@ -1,4 +1,4 @@
-[Project goals and onboarding](GOALS.md)
+[Project goals and onboarding](docs/specs/GOALS.md) · [Documentation index](docs/INDEX.md) · [Operator agent skill](.agents/skills/use-ip-vault/SKILL.md)
 
 # Simply IP Vault - AI Agent Context & Directives
 
@@ -8,12 +8,17 @@ Hello AI Agent! You are assisting with the development of `simply_ip_vault`. Rea
 
 ## 📄 Document & Context Hierarchy
 
-To keep this context clean and modular, responsibilities are split across three files:
+Only `README.md` and `AGENT.MD` live at the repository root. All durable documentation lives under `docs/` indexed by [`docs/INDEX.md`](docs/INDEX.md); working session logs and scratch audit reports MUST stay off-repo outside Git:
 1. **`AGENT.MD`** *(This file)*: Core architectural rules, security constraints, documentation standards, and testing directives.
-2. **`SCHEMA.MD`**: Official Database Schema, SeaORM Entity relations, M:N RBAC definitions, and Enum specifications.
-3. **`AGENT_NOTES.MD`**: Agent worklog. You MUST update this file with architectural decisions, progress notes, or pending tasks after completing significant modifications.
-4. **`.agents/skills/use-ip-vault/SKILL.md`**: Operational and API integration skill for agents interacting with a running `simply_ip_vault` instance.
-5. **`example/`**: You can find the code of other similar/linked project inside. **Read [Peer Repository Synchronization](#-peer-repository-synchronization) before reading anything in here.**
+2. **`docs/INDEX.md`**: Role-based navigation index across `docs/` and skills.
+3. **`docs/specs/GOALS.md` & `docs/specs/FEATURES.md`**: Service boundaries and normative STDD v1.3.0 `REQ-001`..`REQ-015` Gherkin specs.
+4. **`docs/contracts/SCHEMA.MD`**: Official Database Schema, SeaORM Entity relations, M:N RBAC definitions, and Enum specifications.
+5. **`docs/contracts/RBAC_MODEL.md`**: Normative authorization specification (byte-identical with `simply_hook_executor`).
+6. **`docs/contracts/API_REFERENCE.md`**: Exhaustive HTTP API contract.
+7. **`docs/contracts/UI_CONTRACT.md`**: KDE Plasma Breeze Dark dashboard UI contract, tab visibility, `.identity-pill`, and modals.
+8. **`docs/architecture/FILE_MAP.MD`**: Source, migration, test, static asset, and script index.
+9. **`.agents/skills/use-ip-vault/SKILL.md`**: Operational and API integration skill for agents interacting with a running `simply_ip_vault` instance.
+10. **`example/`**: Peer reference checkouts (gitignored). **Read [Peer Repository Synchronization](#-peer-repository-synchronization) before reading anything in here.**
 
 ---
 
@@ -26,7 +31,7 @@ They are what `scripts/verify_convergence.sh` compares against and what every co
 
 `simply_ip_vault` is not a standalone service. It is one member of a family of Rust services built on a
 deliberately shared foundation: the same authentication scheme, the same `AppError` envelope, the same
-`RBAC_MODEL.md` governance rules, the same module topology, and the same testing philosophy.
+`docs/contracts/RBAC_MODEL.md` governance rules, the same module topology, and the same testing philosophy.
 
 That convergence **originated with two foundational sibling projects — `simply_ip_vault` and
 `simply_hook_executor`.** Those two were aligned first and most tightly, and they remain the ecosystem's
@@ -46,7 +51,7 @@ The peers currently vendored here:
 implementations, kept at their real upstream revisions, that exist so an agent working in this
 repository can answer three questions by reading rather than guessing:
 
-1. **Security posture parity.** How does a converged peer enforce a given `RBAC_MODEL.md` rule? If this
+1. **Security posture parity.** How does a converged peer enforce a given `docs/contracts/RBAC_MODEL.md` rule? If this
    project enforces it differently, one of the two is wrong and the difference must be explained.
 2. **Architectural alignment.** Where does a given concern belong — `guards.rs`, `support.rs`,
    `middleware.rs`, `extract.rs`? The peers already answer this, consistently.
@@ -54,12 +59,12 @@ repository can answer three questions by reading rather than guessing:
    proven test patterns worth adapting rather than reinventing.
 
 Divergence from the peers is permitted, but it is never free: it must be *deliberate*, *domain-justified*,
-and *written down* in `AGENT_NOTES.MD` or a convergence report. Undocumented drift is the failure mode
+and documented in durable specs/contracts or convergence comments. Undocumented drift is the failure mode
 this directory exists to prevent.
 
 ### Mandatory: pull before you analyse
 
-**Before reading any file under `example/`, and before generating a convergence, parity, or security report, you MUST run:**
+**Before reading any file under `example/`, and before generating an off-repo convergence, parity, or security report, you MUST run:**
 
 ```bash
 git -C example/<peer_repo> pull
@@ -70,20 +75,20 @@ agreement with code that no longer exists, and it does so *silently* — every c
 reads clean, and the conclusion is worthless. This has already happened once: a snapshot that had
 drifted by nineteen files, including six under `src/api/`, was audited as though it were current.
 
-Log the outcome of the pull ("Already up to date", or the commit range) in `AGENT_NOTES.MD` alongside
-the report. A reader needs to know *which* peer commit a conclusion was drawn from; "the peer" is not
-a reference anyone can check later.
+Record the outcome of the pull ("Already up to date", or the commit range) in your off-repo
+report or session notes alongside the peer SHA. A reader needs to know *which* peer commit a
+conclusion was drawn from; "the peer" is not a reference anyone can check later.
 
 `./scripts/verify_convergence.sh` performs this pull automatically, so running the gate satisfies the
-requirement for its own comparisons. It does **not** satisfy it for reports you write by reading files
-directly — do it yourself in that case.
+requirement for its own comparisons. It does **not** satisfy it for off-repo reports you write by
+reading files directly — do it yourself in that case.
 
 ### Rules
 
 - **Pull first, read second.** Not "pull if it looks stale" — staleness is invisible from inside the tree.
-- **State the revision.** A report that does not name the peer commit it audited cannot be reproduced or re-checked. Both reports in this repository carry the peer's short SHA in their header.
-- **A failed pull is reportable, not ignorable.** If the remote is unreachable, say so in the report and name the local `HEAD` being analysed instead. Silent analysis of an unknown revision is the thing this section exists to prevent.
-- **Never commit the peer.** `example/` is `.gitignore`d. Reports about the peer belong in this repository; the peer's own code does not.
+- **State the revision.** Any off-repo audit or comparison report referencing `example/` should name the analyzed peer commit SHA.
+- **A failed pull is reportable, not ignorable.** If the remote is unreachable, note the local `HEAD` being compared instead. Silent analysis of an unknown revision is the thing this section exists to prevent.
+- **Never commit the peer.** `example/` is `.gitignore`d. Working comparison/audit reports also remain off-repo outside Git (never committed here).
 - **Read-only.** Never modify, stage, or commit inside a peer checkout. `git pull --ff-only` is the only write this repository's tooling performs there.
 
 ---
@@ -165,19 +170,19 @@ directly — do it yourself in that case.
 
 ### 2. Granular Multi-Tenant RBAC (M:N)
 
-> **`RBAC_MODEL.md` is normative for everything in this section.** It is the byte-identical
+> **`docs/contracts/RBAC_MODEL.md` is normative for everything in this section.** It is the byte-identical
 > specification shared with `simply_hook_executor`, and where it and this document disagree, this
 > document is stale. Rules are cited below by their identifiers there (R1–R7, §3–§7).
 
-- **Three tiers, and the boundary between the lower two is one flag.** `RBAC_MODEL.md` §2:
+- **Three tiers, and the boundary between the lower two is one flag.** `docs/contracts/RBAC_MODEL.md` §2:
   - **Master** — `is_master`. Exactly one exists (§5), *and its identity is pinned at startup* (below). Bypasses all checks.
   - **Parent** — `can_manage_keys == true`. May create keys, but every key it creates is a Daughter.
   - **Daughter** — `can_manage_keys == false`. Cannot create or manage keys at all.
 - **Global Rights:** An `ApiKey` can be `is_master` (bypasses all checks) or hold global booleans (`can_manage_keys`, `can_manage_webhooks`, `can_create_groups`). All three booleans are **Master-granted only** (R4): `guard_scope_elevation` refuses a non-master requesting any of them with `403`, on create and on update alike. A Parent creating a key therefore produces a Daughter by construction — not because the handler forces the flags to `false`, but because a payload asking for them is rejected outright. Refusing beats silently forcing: a caller that asked for `can_manage_keys` and got a `200` would walk away believing the key holds it.
   - **Revocation is not elevation.** The guard blocks `Some(true)` over a currently-false scope; `Some(false)` is permitted, and an *omitted* field leaves the scope unchanged. The dashboard relies on this — see the UI section.
-- **Master Key Guarantees (`RBAC_MODEL.md` §5):** exactly one Master key exists, and the API cannot create, alter, or remove it.
+- **Master Key Guarantees (`docs/contracts/RBAC_MODEL.md` §5):** exactly one Master key exists, and the API cannot create, alter, or remove it.
   - **Uniqueness is a schema invariant, and the engine derives it.** `api_keys.master_marker` is `INTEGER GENERATED ALWAYS AS (CASE WHEN is_master THEN 1 ELSE NULL END)` under a **plain unique index**. A marker column rather than a partial unique index on `is_master = true`, because MySQL has no partial indexes and the data layer stays SQL-agnostic; NULLs do not collide on any supported engine. Application logic alone was never sufficient — `bootstrap_master_key` checks then inserts, which two processes starting together both pass.
-    - **The marker must never be application-maintained.** It was, until `m20260808_000009`, and that did not satisfy §5: a writer could set `is_master = true` and omit the marker, NULLs do not collide, and the database accepted a second master. Verified live. The column is deliberately **absent from `api_key::Model`** — SeaORM builds column lists from the entity, so its absence is what keeps it out of every `INSERT`, and every engine rejects a write naming a generated column. Do not add the field back. See `SCHEMA.MD`, "Master Uniqueness".
+    - **The marker must never be application-maintained.** It was, until `m20260808_000009`, and that did not satisfy §5: a writer could set `is_master = true` and omit the marker, NULLs do not collide, and the database accepted a second master. Verified live. The column is deliberately **absent from `api_key::Model`** — SeaORM builds column lists from the entity, so its absence is what keeps it out of every `INSERT`, and every engine rejects a write naming a generated column. Do not add the field back. See `docs/contracts/SCHEMA.MD`, "Master Uniqueness".
   - **`is_master` is bootstrap-only, and the *type* is what enforces it.** The field is absent from `CreateApiKeyPayload` and `UpdateApiKeyPayload`, both of which carry `#[serde(deny_unknown_fields)]`, so a payload naming it is refused during deserialization and never reaches a handler. `crate::extract::StrictJson` renders that as **`400`** with serde's own message. §5 requires exactly this shape — "rejecting it at the handler is not sufficient, since a later handler can reintroduce the path" — and a handler guard (`guard_no_master_flag`) did the job until it was deleted in favour of the type. Note the two halves are both needed: removing the field without `deny_unknown_fields` makes serde *ignore* it, which is worse than either accepting or rejecting, because a caller that posts `is_master: true` and gets a `200` walks away believing it holds a master key. The dashboard's "Master Access" checkbox was removed for the same reason.
   - **The Master is immutable through the API except for its own `bound_ips`,** which it alone may edit. Renaming, re-scoping, both rotation endpoints, and deletion are all refused (`guard_master_immutable`). A payload mixing `bound_ips` with any other field is refused whole rather than partially applied.
   - **Why rotation is refused, when it is the one credential most worth rotating.** `POST /keys/{id}/rotate` returns the new plaintext in its response body, so an API-reachable master rotation is an API-reachable way to mint a working master credential from any session that already holds one. Re-minting is instead: delete the row directly in the database; the service re-mints at next boot. That requires database access, which an HTTP-only compromise does not have.
@@ -189,7 +194,7 @@ directly — do it yourself in that case.
 - **Group Rights:** Managed via junction table `ApiKeyGroupPermission` linking keys to `IpGroup` with explicit flags (`can_read`, `can_write`, `can_delete`, `can_manage`).
 - **Least Privilege:** `can_write` or `can_delete` require `can_read` to be true.
 - **Auto-Provisioning:** When an API Key creates a new `IpGroup`, the backend MUST automatically generate full read/write/delete permissions for that key on the new group.
-- **Managing a group is a conjunction (R2), and it is the same test in both directions.** To touch *any* key's permission rows on a group, a non-master must hold **both** the global `can_manage_keys` scope **and** `can_manage = true` on its own row for that group. `RBAC_MODEL.md` R2: "Neither alone is sufficient. `can_manage_keys` is never a global bypass of per-resource RBAC."
+- **Managing a group is a conjunction (R2), and it is the same test in both directions.** To touch *any* key's permission rows on a group, a non-master must hold **both** the global `can_manage_keys` scope **and** `can_manage = true` on its own row for that group. `docs/contracts/RBAC_MODEL.md` R2: "Neither alone is sufficient. `can_manage_keys` is never a global bypass of per-resource RBAC."
 
   | Caller holds | Grant / widen | Revoke / reduce |
   | :--- | :--- | :--- |
@@ -204,13 +209,13 @@ directly — do it yourself in that case.
   - **Classification is by effect, not by route (R6, final sentence).** A payload to the update endpoint that adds a verb the target lacks (or creates the row) is a grant; one that only lowers an existing row is a revocation reached through the general endpoint instead of the dedicated one. `widens_permissions` decides which rule applies, so "revoke the row" and "update the row to a lower value" can never drift apart. Both share the same R2 admission test; the classification only decides whether the per-verb R1 ceiling applies on top.
   - **Only Master grants any global scope (R4).** `MASTER_ONLY_SCOPES` is `can_manage_keys`, `can_create_groups`, **and `can_manage_webhooks`**. §1 puts resource-creation rights at the same tier as `can_manage_keys`, granted strictly by Master and never implied by it — "managing keys and being able to point a dispatch target at an arbitrary URL are separate powers." `can_manage_webhooks` was previously delegable on the reasoning that it "confers no authority over keys or groups"; that reasoning was too narrow. A webhook is a standing export of everything happening in a group to a URL its creator chooses, and the scope was **freely amplifiable** — a parent that did not hold it could hand it out, which is R1's plainest violation. Because every global scope is now master-only, R1's "may only grant rights it currently holds" is satisfied for globals by the strictly stronger R4.
   - **Creating a group does not confer authority over it (R2).** Auto-provisioning grants the creator read/write/delete and **not** `can_manage` — creating a resource does not mint the row R2 requires. A Parent that creates a group can therefore use it but cannot delegate access to it until a Master grants `can_manage`. This is a deliberate consequence of R2, not an oversight; `owner_key_id` (§3) is where creator authority is due to live.
-- **Lineage & Ownership (`RBAC_MODEL.md` §3, R3).** Two columns, and the distinction between them is load-bearing.
+- **Lineage & Ownership (`docs/contracts/RBAC_MODEL.md` §3, R3).** Two columns, and the distinction between them is load-bearing.
   - **`api_keys.parent_key_id`** records who created a key. **R3: it confers no authority.** "`parent_key_id` exists solely for cascading deletion and visibility scoping. A daughter of the Master key is an ordinary daughter key with no elevated standing. Rights are never derived from key lineage." No permission guard reads it, and a differential test asserts two keys with identical scopes and grants answer every authority question identically regardless of who created them.
   - **`ip_groups.owner_key_id` / `webhook_configs.owner_key_id`** carry **lifecycle authority**: deleting or renaming the entity itself is restricted to the Master and the owner. §3 names what does *not* confer it — "Holding manage rights or any operational verb confers no lifecycle authority: a parent that merely uses a resource must not be able to delete it." `can_manage` is authority over a resource's **permission rows**; ownership is authority over its **existence**. Conflating them means the key trusted to hand out read access can also delete the thing everyone is reading.
   - **Ownership is granted, never traded.** `PUT /api/groups/{id}/owner` and `PUT /api/webhooks/{id}/owner` are **master-only**, and deliberately not delegable to the current owner: a transferable owner flag would let a tenant pass the authority-to-destroy onward without the master who granted it seeing the transfer — the same amplification R1 forbids for verbs, one level up. A master key cannot itself be recorded as an owner; `NULL` already means master-only, and two spellings of one state invite guards that check the wrong one.
   - **A webhook is a dispatch target, not resource data.** §4: "visible exclusively to their creator and Master … never exposed by the shared-resource rule." Read, update and delete are scoped by `owner_key_id`, **not** by readability of the group it watches — which is what they used to be, meaning any `can_manage_webhooks` holder with `can_read` on a group could edit or delete another tenant's integration in it. A webhook outside the caller's scope answers `404`, not `403`.
   - **No group-rename endpoint exists**, so §3's rename clause is vacuous for groups today; it binds `PUT /api/webhooks/{id}`, which does rename.
-- **Visibility Scopes & Oracle Discipline (`RBAC_MODEL.md` §4).** Three scopes, and two distinct disclosure controls that must both hold.
+- **Visibility Scopes & Oracle Discipline (`docs/contracts/RBAC_MODEL.md` §4).** Three scopes, and two distinct disclosure controls that must both hold.
 
   | Scope | Who | What is visible |
   | :--- | :--- | :--- |
@@ -223,7 +228,7 @@ directly — do it yourself in that case.
   - **Credential operations are bounded by the own-subtree scope, not the shared one.** Seeing a key's name because it shares a group is not authority to rotate its credential, so `PUT`/`DELETE /api/keys/{id}` and both rotation endpoints resolve through the subtree and answer `404` outside it.
   - **Oracle discipline.** An id outside the caller's visibility scope returns the **identical status and body** a nonexistent id would. This replaced a `403` from `guard_master_target` whose stated reasoning — "the caller can already see the key in `GET /api/keys`" — was true when listing was unscoped and is false now; a `403` on `POST /keys/{id}/rotate` was a way to enumerate the master key.
   - **This must not be satisfied by regressing authenticate-then-authorize.** Those are two different controls over two different callers: oracle discipline governs an *authenticated* caller distinguishing absent from invisible; the `401`-before-`403` ordering governs an *unauthenticated* caller probing key bindings. Collapsing every refusal into `404` would turn a CIDR rejection into "no such key", which is the inference the ordering rule exists to prevent. A refusal that is a property of the **caller** (a missing global scope) is correctly a uniform `403` for every id; only refusals that vary *with the id* need to be `404`.
-- **Cascade Deletion & Pre-flight Inventory (`RBAC_MODEL.md` §6).** `DELETE /api/keys/{id}` deletes a *subtree*, and refuses until every resource that subtree owns has an explicit fate.
+- **Cascade Deletion & Pre-flight Inventory (`docs/contracts/RBAC_MODEL.md` §6).** `DELETE /api/keys/{id}` deletes a *subtree*, and refuses until every resource that subtree owns has an explicit fate.
   1. Walk the target's entire `parent_key_id` subtree.
   2. Inventory every group and webhook owned by **any** key in it — the entire subtree, not just the target. A daughter's webhook would otherwise vanish silently, which §6 forbids.
   3. Non-empty inventory with no resolution map → **`409`** plus the inventory itself: `entity_type`, `id`, `name`, `owner_key_id`, `owner_name` per entity, and `subtree_key_count`.
@@ -269,7 +274,7 @@ directly — do it yourself in that case.
   - `API_KEY_ONLY` and `NONE` compute no signature. They are legitimate (an API whose only credential is a bearer-style key; a receiver authenticated by network position) but must stay *explicitly chosen* — never a fallback anyone can drift into.
   - An unrecognized value already in the database falls back to `BODY_ONLY` with a warning rather than erroring — a webhook worker must not be taken down by one bad row. The fallback is deliberately **not** the column default and never `NONE`: an unreadable mode must resolve to *more* authentication, not less.
   - **Per-mode preconditions are enforced at creation, not at dispatch** (`400`): a signing mode needs a non-empty `secret_token` (an HMAC keyed with the empty secret is forgeable while *looking* authenticated), `API_KEY_ONLY` needs an `api_key` (without one it silently becomes `NONE`), and an `hmac_template` must contain `{body}` (a signature that does not cover the payload is replayable across payloads). Deferring these to the background worker would surface them only as a log line, on every future event.
-- **Dynamic HMAC templates (`webhook_configs.hmac_template`, `CANONICAL_V1` only):** the exact string to sign, with `{method}`/`{path}`/`{timestamp}`/`{body}` placeholders and `\n`/`\r`/`\t`/`\\` escapes. See `SCHEMA.MD` §6 for the full substitution rules. Two invariants matter:
+- **Dynamic HMAC templates (`webhook_configs.hmac_template`, `CANONICAL_V1` only):** the exact string to sign, with `{method}`/`{path}`/`{timestamp}`/`{body}` placeholders and `\n`/`\r`/`\t`/`\\` escapes. See `docs/contracts/SCHEMA.MD` §6 for the full substitution rules. Two invariants matter:
   1. **Single-pass resolution.** Escapes and placeholders are expanded in one left-to-right scan (`webhooks::resolve_hmac_template`), so substituted values are never rescanned. A two-phase implementation would let a request body containing `{path}` or `\n` — reachable through an IP record's `cause` field — forge field boundaries inside the signed string. Do not "simplify" this into chained `.replace()` calls.
   2. **A literal path overrides `{path}`.** Writing `{method}\n/api/hooks/42/execute\n{timestamp}\n{body}` makes the dispatch sign the path the receiver sees behind a rewriting reverse proxy, while still POSTing to `target_url`. This is the whole mechanism — no proxy-awareness in the dispatcher, no extra column.
 - **Credential exposure:** neither `secret_token` nor `api_key` is ever returned by a read endpoint. `GET /api/webhooks` reports `has_api_key: bool` instead; `hmac_template` *is* returned (resolved to its effective value) because it contains only structure, never key material.
@@ -336,8 +341,8 @@ directly — do it yourself in that case.
   impossible" from "we always do it correctly".
 
   This is not a style preference. §5's master-uniqueness constraint was bypassable for six phases while
-  every signal said otherwise: the compliance test passed, the mutation fired, `AGENT_NOTES.MD` and the
-  migration's own doc comment both asserted schema-level enforcement. All of them were blind for one
+  every signal said otherwise: the compliance test passed, the mutation fired, and the
+  migration's own doc comment asserted schema-level enforcement. All of them were blind for one
   reason — the test supplied the uniqueness marker itself, so it exercised a cooperative writer. A
   direct `INSERT` setting `is_master` with the marker omitted was accepted on a live database.
 
@@ -430,11 +435,12 @@ For every route registered under `/api`, tests MUST assert three distinct outcom
 
 ### Dashboard UX and IP Group Ban Policy
 
-- Place every Add or Create action in the section header above its table. Open the form in a modal with a desktop width of at least 720px that fits smaller viewports. Use `#383e45` panels, a 1px solid `#565b63` border, and `#17191b` inputs, selects, and checkbox backgrounds.
-- Use `.key-reveal-value` to show secrets on a single line with ellipsis. Copy actions use the full value. Use the red `.badge-scope-master` for Master keys. Keep toasts at `top: 5.25rem` and bind event handlers in JavaScript.
+- Place every Add or Create action in the section header above its table. Open the form in a modal with a desktop width of at least 720px that fits smaller viewports. Use `#383e45` elevated card panels (`border: 1px solid #565b63`) on `.login-card`, `.modal-card`, and `.modal-card-form`, opacity-only `@keyframes fadeIn`, `.identity-pill` for `#current-key-tier` (`.identity-pill-dot`, uppercase tier, `.identity-pill-name`), and `#17191b` inputs, selects, and checkbox backgrounds (see [`docs/contracts/UI_CONTRACT.md`](docs/contracts/UI_CONTRACT.md)).
+- Use `.key-reveal-value` to show secrets on a single line with ellipsis. Copy actions use the full value. Use the red `.badge-scope-master` for Master scope badges. Keep toasts at `top: 5.25rem` and bind event handlers in JavaScript.
 - Use a uniform Audit Logs table with at least six columns and five filters (action, client IP, API key, since, until). Apply Until inclusively (`timestamp <= until`).
 - Show `allow_private_ips` and whitelist exclusion checkboxes on banlist forms. `allow_private_ips` defaults to false and opts into RFC1918, CGNAT, and IPv6 ULA. Whitelists reject a true private-IP flag and nonempty exclusion lists.
 - Store whitelist exclusions in `ip_group_exclusions`. Create or replace them with `excluded_whitelist_ids` on group POST or PUT. Show the private-IP flag and `excluded_whitelist_names` in group rows. An overlapping active whitelist entry makes a single ban return 409 and increments `skipped_excluded` in a batch. Soft-deleted entries cease blocking bans, and deleting a whitelist cascades its exclusion links.
+- In CI, execute the 4-stage STDD pipeline (`.github/workflows/ci.yml`: `./scripts/pre_push.sh`, `./scripts/verify_req_traceability.sh`, `tests_blackbox/run_blackbox.py --build`, `./scripts/test_e2e.sh`) and `cargo audit --deny warnings` with zero exceptions.
 
 *End of directives. Write safe, panic-free (`no .unwrap()`), and elegant Rust code.*
 ---
@@ -487,7 +493,7 @@ Migrations run against SQLite, Postgres, and MySQL. Two consequences bite in pra
   has to carry across.
 - **Generated-column storage mode differs by engine** (Postgres accepts `STORED`, SQLite requires
   `VIRTUAL`). The pairing must be pinned by test, since the wrong one fails only against a live server
-  that a local suite never starts (`RBAC_MODEL.md` §5).
+  that a local suite never starts (`docs/contracts/RBAC_MODEL.md` §5).
 
 Branch on `manager.get_database_backend()` rather than assuming SQLite.
 
