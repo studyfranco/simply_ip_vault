@@ -407,8 +407,8 @@ for bin in curl jq cargo openssl; do
 done
 
 if ! command -v cargo-audit >/dev/null 2>&1 && ! cargo audit --version >/dev/null 2>&1; then
-    log "cargo-audit not found on PATH; attempting to install via 'cargo install cargo-audit'..."
-    if ! cargo install cargo-audit; then
+    log "cargo-audit not found on PATH; attempting to install via 'cargo install cargo-audit --locked'..."
+    if ! cargo install cargo-audit --locked; then
         err "cargo-audit is required for dependency security audits but is missing and could not be installed."
         exit 1
     fi

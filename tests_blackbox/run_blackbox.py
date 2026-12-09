@@ -310,7 +310,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.build or not Path(args.binary).is_file():
-        subprocess.run(["cargo", "build", "--locked", "--quiet"], cwd=str(REPO_ROOT), check=True)
+        subprocess.run(["cargo", "build", "--quiet"], cwd=str(REPO_ROOT), check=True)
 
     receiver = MockWebhookReceiver()
     daemon = VaultDaemon(Path(args.binary))

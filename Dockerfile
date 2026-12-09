@@ -4,7 +4,7 @@ FROM rust:slim AS builder
 WORKDIR /app
 
 # Copy the source code
-COPY Cargo.toml Cargo.lock* ./
+COPY Cargo.toml ./
 COPY vendor vendor
 COPY src src
 COPY static static
