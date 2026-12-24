@@ -1,0 +1,81 @@
+name: Forgejo Release Package
+"on":
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forgejo-package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: e2e
+    timeout-minutes: 45
+    env:
+      HEAD_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Build release binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid HEAD_SHA: $HEAD_SHA" >&2; exit 1; }
+          if ! cargo build --release --offline --bin simply_ip_vault; then
+            echo "Offline release build failed; retrying without --offline." >&2
+            cargo build --release --bin simply_ip_vault
+          fi
+          rm -rf dist
+          mkdir -p dist
+          BIN_PATH="${CARGO_TARGET_DIR:-target}/release/simply_ip_vault"
+          test -x "$BIN_PATH"
+          cp "$BIN_PATH" dist/simply_ip_vault
+          chmod 0755 dist/simply_ip_vault
+          (cd dist && sha256sum simply_ip_vault > SHA256SUMS)
+          printf '%s' "$HEAD_SHA" > dist/commit.txt
+
+      - name: Publish single latest generic package to Forgejo
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          PKG_BASE: https://oshino.tomidejetsu.ovh/api/packages/fallrik/generic/simply_ip_vault/latest
+          PKG_API: https://oshino.tomidejetsu.ovh/api/v1/packages/fallrik/generic/simply_ip_vault
+        run: |
+          set -euo pipefail
+          : "${TOKEN:?Missing REGISTRY_TOKEN}"
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid HEAD_SHA: $HEAD_SHA" >&2; exit 1; }
+          AUTH_HEADER_FILE="$(mktemp)"
+          RESP_FILE="$(mktemp)"
+          trap 'rm -f -- "$AUTH_HEADER_FILE" "$RESP_FILE"' EXIT
+          chmod 0600 "$AUTH_HEADER_FILE"
+          printf 'header = "Authorization: token %s"\n' "$TOKEN" > "$AUTH_HEADER_FILE"
+
+          curl_common=(--connect-timeout 10 --retry 3 --retry-delay 2 --retry-connrefused --config "$AUTH_HEADER_FILE")
+
+          DEL_CODE="$(curl -sS --max-time 30 "${curl_common[@]}" -o "$RESP_FILE" -w '%{http_code}' \
+            -X DELETE "${PKG_API}/latest")"
+          if [[ "$DEL_CODE" != "204" && "$DEL_CODE" != "200" && "$DEL_CODE" != "404" ]]; then
+            echo "Failed to delete previous latest package (HTTP ${DEL_CODE}): $(cat "$RESP_FILE")" >&2
+            exit 1
+          fi
+
+          curl -fsS --max-time 120 "${curl_common[@]}" -X PUT \
+            --upload-file dist/simply_ip_vault "${PKG_BASE}/simply_ip_vault"
+          curl -fsS --max-time 30 "${curl_common[@]}" -X PUT \
+            --upload-file dist/SHA256SUMS "${PKG_BASE}/SHA256SUMS"
+          curl -fsS --max-time 30 "${curl_common[@]}" -X PUT \
+            --upload-file dist/commit.txt "${PKG_BASE}/commit.txt"
+
+          LINK_CODE="$(curl -sS --max-time 30 "${curl_common[@]}" -o "$RESP_FILE" -w '%{http_code}' \
+            -X POST "${PKG_API}/-/link/simply_ip_vault")"
+          if [[ "$LINK_CODE" != "201" && "$LINK_CODE" != "200" && "$LINK_CODE" != "204" && "$LINK_CODE" != "409" ]]; then
+            echo "Failed to link package to repository (HTTP ${LINK_CODE}): $(cat "$RESP_FILE")" >&2
+            exit 1
+          fi
