@@ -344,7 +344,9 @@ pub async fn connect(db_url: &str) -> Result<DatabaseConnection, DbErr> {
         // See the module header: this is not the DDL-race rule below, it is that a second
         // connection to `sqlite::memory:` is a second, empty database, not a second reader of the
         // first one's data.
-        pool_options.max_connections(SQLITE_MEMORY_MAX_CONNECTIONS)
+        pool_options
+            .max_connections(SQLITE_MEMORY_MAX_CONNECTIONS)
+            .idle_timeout(None)
     } else {
         // File-backed: SQLite's own file-locking serializes writers regardless of pool size, and
         // migrations are guaranteed complete before this function is ever called (see this
@@ -371,7 +373,8 @@ pub(crate) async fn begin_immediate_txn(
     db: &DatabaseConnection,
 ) -> Result<DatabaseTransaction, DbErr> {
     db.begin_with_options(TransactionOptions {
-        sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+        sqlite_transaction_mode: (db.get_database_backend() == DatabaseBackend::Sqlite)
+            .then_some(SqliteTransactionMode::Immediate),
         ..Default::default()
     })
     .await

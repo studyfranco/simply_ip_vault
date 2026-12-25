@@ -132,17 +132,19 @@ pub struct ReplayGuard {
 }
 
 impl Default for ReplayGuard {
-    /// Builds a guard whose memory matches the service's fixed anti-replay window.
+    /// Builds a guard whose memory covers the full bidirectional timestamp skew window
+    /// (`[-MAX_TIMESTAMP_SKEW_SECS, +MAX_TIMESTAMP_SKEW_SECS]`).
     fn default() -> Self {
-        Self::new(crate::crypto::MAX_TIMESTAMP_SKEW_SECS)
+        Self::new(crate::crypto::MAX_TIMESTAMP_SKEW_SECS.saturating_mul(2))
     }
 }
 
 impl ReplayGuard {
     /// Builds a guard remembering signatures for `window_seconds`.
     ///
-    /// Private: [`ReplayGuard::default`] is the only production constructor, and it supplies the
-    /// fixed [`crate::crypto::MAX_TIMESTAMP_SKEW_SECS`]. The window is still clamped into
+    /// Private: [`ReplayGuard::default`] is the only production constructor, and it supplies twice
+    /// [`crate::crypto::MAX_TIMESTAMP_SKEW_SECS`] (covering both past and future clock skew). The
+    /// window is still clamped into
     /// `[1, 3600]` rather than trusted — the clamp is dormant at that call site, but it costs
     /// nothing and keeps a future caller from switching the guard off, or turning the map into an
     /// unbounded allocation, by passing a nonsensical window.
@@ -282,6 +284,19 @@ mod tests {
     /// A distinct 32-byte digest, shaped like the real thing.
     fn digest(byte: u8) -> Vec<u8> {
         vec![byte; 32]
+    }
+
+    #[tokio::test]
+    async fn default_guard_window_covers_bidirectional_skew() {
+        let guard = ReplayGuard::default();
+        assert_eq!(
+            guard.window,
+            Duration::from_secs(
+                crate::crypto::MAX_TIMESTAMP_SKEW_SECS
+                    .saturating_mul(2)
+                    .unsigned_abs()
+            )
+        );
     }
 
     #[tokio::test]

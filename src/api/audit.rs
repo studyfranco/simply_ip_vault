@@ -110,7 +110,7 @@ pub async fn list_audit_logs(
         q = q.filter(audit_log::Column::Timestamp.lte(until_dt));
     }
 
-    let limit = query.limit.unwrap_or(50);
+    let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let offset = query.offset.unwrap_or(0);
     let logs = q.limit(limit).offset(offset).all(&state.db).await?;
 

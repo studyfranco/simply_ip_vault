@@ -177,6 +177,7 @@ jobs:
           mapfile -t tag_args < <(jq -cr '.tags[] | ("-t", .)' <<< "$DOCKER_METADATA_OUTPUT_JSON")
           (( ${#tag_args[@]} > 0 )) || { echo "No image tags emitted by metadata-action" >&2; exit 1; }
           sources=()
+          shopt -s nullglob
           for digest_file in *; do
             [[ "$digest_file" =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid digest artifact name" >&2; exit 1; }
             sources+=("${REGISTRY}/${IMAGE_NAME}@sha256:${digest_file}")

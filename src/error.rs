@@ -93,27 +93,36 @@ pub enum AppError {
 /// `primary | (variant << 8)` — so masking with `& 0xFF` and checking for `5`
 /// (`SQLITE_BUSY`) or `6` (`SQLITE_LOCKED`) catches every variant without enumerating them.
 fn is_transient_lock_error(err: &sea_orm::DbErr) -> bool {
+    use sea_orm::{
+        DbErr, RuntimeErr, SqlxError, SqlxMySqlError, SqlxPostgresError, SqlxSqliteError,
+    };
+
     // Pool exhaustion surfaces as `ConnectionAcquire`, not as a runtime error, so it is matched
     // here as well: it is the same transient condition, and a client should retry it.
-    if matches!(err, sea_orm::DbErr::ConnectionAcquire(_)) {
+    if matches!(err, DbErr::ConnectionAcquire(_)) {
         return true;
     }
-    let (sea_orm::DbErr::Conn(runtime_err)
-    | sea_orm::DbErr::Exec(runtime_err)
-    | sea_orm::DbErr::Query(runtime_err)) = err
+    let (DbErr::Conn(runtime_err) | DbErr::Exec(runtime_err) | DbErr::Query(runtime_err)) = err
     else {
         return false;
     };
-    let sea_orm::RuntimeErr::SqlxError(sqlx_err) = runtime_err else {
+    let RuntimeErr::SqlxError(sqlx_err) = runtime_err else {
         return false;
     };
     match sqlx_err.as_ref() {
-        sea_orm::SqlxError::PoolTimedOut => true,
-        sea_orm::SqlxError::Database(db_err) => match db_err.code().as_deref() {
-            Some("55P03" | "40001" | "40P01") => true,
-            Some(code) => code.parse::<u32>().is_ok_and(|n| matches!(n & 0xFF, 5 | 6)),
-            None => false,
-        },
+        SqlxError::PoolTimedOut | SqlxError::PoolClosed => true,
+        SqlxError::Database(db_err) => {
+            if let Some(mysql) = db_err.try_downcast_ref::<SqlxMySqlError>() {
+                return matches!(mysql.number(), 1205 | 1213 | 3572);
+            }
+            if let Some(postgres) = db_err.try_downcast_ref::<SqlxPostgresError>() {
+                return matches!(postgres.code(), "55P03" | "40001" | "40P01");
+            }
+            db_err.try_downcast_ref::<SqlxSqliteError>().is_some()
+                && db_err.code().is_some_and(|code| {
+                    code.parse::<u32>().is_ok_and(|n| matches!(n & 0xFF, 5 | 6))
+                })
+        }
         _ => false,
     }
 }
@@ -126,8 +135,10 @@ impl IntoResponse for AppError {
         if let AppError::ConflictWithDetails { message, details } = self {
             let mut body = json!({ "error": message });
             if let (Some(object), Some(extra)) = (body.as_object_mut(), details.as_object()) {
-                for (k, v) in extra {
-                    object.insert(k.clone(), v.clone());
+                for (key, value) in extra {
+                    if key != "error" {
+                        object.insert(key.clone(), value.clone());
+                    }
                 }
             }
             return (StatusCode::CONFLICT, Json(body)).into_response();

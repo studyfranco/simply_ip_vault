@@ -32,6 +32,42 @@ fn max_signed_body_bytes() -> usize {
     crate::config::max_body_bytes()
 }
 
+fn check_content_length(headers: &axum::http::HeaderMap, max_body: usize) -> Result<(), AppError> {
+    if let Some(content_length) = headers
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        && content_length > u64::try_from(max_body).unwrap_or(u64::MAX)
+    {
+        tracing::warn!(
+            "Rejected request: Content-Length {} exceeds max body size {}",
+            content_length,
+            max_body
+        );
+        return Err(AppError::BodyRejected(
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+            "Request body exceeds maximum allowed size".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+async fn read_signed_body(
+    req: Request<Body>,
+    max_body: usize,
+) -> Result<(axum::http::request::Parts, axum::body::Bytes), AppError> {
+    check_content_length(req.headers(), max_body)?;
+    let (parts, body) = req.into_parts();
+    let body_bytes = axum::body::to_bytes(body, max_body).await.map_err(|e| {
+        tracing::warn!("Rejected request: unreadable or oversized body: {}", e);
+        AppError::BodyRejected(
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+            "Request body unreadable or too large to sign".to_owned(),
+        )
+    })?;
+    Ok((parts, body_bytes))
+}
+
 /// The resolved client IP for the current request (rightmost `X-Forwarded-For` hop, `X-Real-IP`,
 /// or raw TCP peer address — see [`auth_middleware`]). Inserted into request extensions so
 /// downstream handlers can attribute audit log entries to a real client address without
@@ -208,6 +244,8 @@ pub async fn auth_middleware(
         .headers()
         .get("X-API-Key")
         .and_then(|h| h.to_str().ok())
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
         .ok_or(AppError::Unauthorized("Missing API Key".to_owned()))?;
 
     let provided_signature = headers
@@ -268,15 +306,9 @@ pub async fn auth_middleware(
 
     let method = req.method().as_str().to_owned();
 
-    let (parts, body) = req.into_parts();
+    let (parts, body_bytes) = read_signed_body(req, max_signed_body_bytes()).await?;
     // The full request target, query string included — see `crypto::verify_signature`.
     let target = signed_target(&parts);
-    let body_bytes = axum::body::to_bytes(body, max_signed_body_bytes())
-        .await
-        .map_err(|e| {
-            tracing::warn!("Rejected request: unreadable or oversized body: {}", e);
-            AppError::InvalidInput("Request body unreadable or too large to sign".to_owned())
-        })?;
 
     // On success this hands back the raw decoded digest, which is what the replay guard is keyed on.
     // Taking the bytes from here rather than re-parsing the header means `sha256=AB…` and
@@ -357,8 +389,11 @@ pub async fn auth_middleware(
 pub const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
 
 /// Middleware attaching strict security headers (`Content-Security-Policy`,
-/// `X-Content-Type-Options`, `Referrer-Policy`, and `X-Frame-Options`) to every HTTP response.
+/// `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, and `Cache-Control: no-store`
+/// on `/api/*` routes) to every HTTP response.
 pub async fn security_headers_middleware(req: Request<Body>, next: Next) -> Response {
+    let path = req.uri().path();
+    let is_api_path = path == "/api" || path.starts_with("/api/");
     let mut res = next.run(req).await;
     let headers = res.headers_mut();
     headers.insert(
@@ -377,5 +412,11 @@ pub async fn security_headers_middleware(req: Request<Body>, next: Next) -> Resp
         axum::http::header::X_FRAME_OPTIONS,
         axum::http::HeaderValue::from_static("DENY"),
     );
+    if is_api_path {
+        headers.insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+    }
     res
 }
