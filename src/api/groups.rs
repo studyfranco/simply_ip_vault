@@ -13,7 +13,6 @@ use axum::{
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
     EntityTrait, JoinType, QueryFilter, QueryOrder, QuerySelect, RelationTrait, SqlErr,
-    SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -201,13 +200,7 @@ pub async fn create_ip_group(
 
     let id = Uuid::new_v4();
     let now = crate::time_serde::now_utc();
-    let txn = state
-        .db
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?;
+    let txn = crate::db::begin_immediate_txn(&state.db).await?;
     let allow_private_ips = payload.allow_private_ips.unwrap_or(false);
     let excluded_ids = validate_ban_policy(
         &txn,
@@ -277,13 +270,7 @@ pub async fn update_ip_group(
     StrictPath(id): StrictPath<Uuid>,
     StrictJson(payload): StrictJson<UpdateIpGroupPayload>,
 ) -> Result<impl IntoResponse, AppError> {
-    let txn = state
-        .db
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?;
+    let txn = crate::db::begin_immediate_txn(&state.db).await?;
     let mut query = IpGroup::find_by_id(id);
     if txn.get_database_backend() != DatabaseBackend::Sqlite {
         query = query.lock_exclusive();

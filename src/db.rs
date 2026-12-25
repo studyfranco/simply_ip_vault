@@ -93,8 +93,9 @@ use sea_orm::sqlx::sqlite::{
 };
 use sea_orm::sqlx::{ConnectOptions as _, Connection as _};
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, DbErr,
-    SqlxSqliteConnector,
+    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, DbErr, SqliteTransactionMode, SqlxSqliteConnector, TransactionOptions,
+    TransactionTrait,
 };
 
 /// How long SQLite waits on a locked database before returning `SQLITE_BUSY`, in milliseconds.
@@ -362,6 +363,18 @@ pub async fn connect(db_url: &str) -> Result<DatabaseConnection, DbErr> {
         .map_err(|e| DbErr::Conn(sea_orm::RuntimeErr::Internal(e.to_string())))?;
 
     Ok(SqlxSqliteConnector::from_sqlx_sqlite_pool(pool))
+}
+
+/// Begins a write transaction using SQLite `IMMEDIATE` locking so concurrent writers queue on
+/// `busy_timeout` instead of failing with `SQLITE_BUSY` during read-to-write upgrade.
+pub(crate) async fn begin_immediate_txn(
+    db: &DatabaseConnection,
+) -> Result<DatabaseTransaction, DbErr> {
+    db.begin_with_options(TransactionOptions {
+        sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+        ..Default::default()
+    })
+    .await
 }
 
 /// Whether `index` exists on `table` on the connected backend.

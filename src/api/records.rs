@@ -19,8 +19,7 @@ use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, JoinType,
-    QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, SqlErr, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, SqlErr,
     sea_query::{Expr, ExprTrait, Func, Query},
 };
 use serde::{Deserialize, Serialize};
@@ -131,6 +130,53 @@ pub(crate) fn guard_bannable_address(
     Ok(())
 }
 
+async fn fetch_active_record_addresses_by_ids(
+    db: &impl ConnectionTrait,
+    record_ids: &[Uuid],
+) -> Result<HashMap<Uuid, String>, AppError> {
+    let mut addresses = HashMap::with_capacity(record_ids.len());
+    for chunk in record_ids.chunks(500) {
+        let rows = ip_record::Entity::find()
+            .select_only()
+            .column(ip_record::Column::Id)
+            .column(ip_record::Column::TargetAddress)
+            .filter(ip_record::Column::Id.is_in(chunk.iter().copied()))
+            .into_tuple::<(Uuid, String)>()
+            .all(db)
+            .await?;
+        addresses.extend(rows);
+    }
+    Ok(addresses)
+}
+
+async fn collect_active_membership_ids(
+    db: &impl ConnectionTrait,
+    group_ids: impl IntoIterator<Item = Uuid>,
+) -> Result<(Vec<(Uuid, Vec<Uuid>)>, Vec<Uuid>), AppError> {
+    let mut memberships_by_group = Vec::new();
+    let mut unique_record_ids = Vec::new();
+    let mut seen_record_ids = HashSet::new();
+
+    for group_id in group_ids {
+        let record_ids = ip_record_group_membership::Entity::find()
+            .select_only()
+            .column(ip_record_group_membership::Column::IpRecordId)
+            .filter(ip_record_group_membership::Column::GroupId.eq(group_id))
+            .filter(ip_record_group_membership::Column::IsDeleted.eq(false))
+            .into_tuple::<Uuid>()
+            .all(db)
+            .await?;
+        for &record_id in &record_ids {
+            if seen_record_ids.insert(record_id) {
+                unique_record_ids.push(record_id);
+            }
+        }
+        memberships_by_group.push((group_id, record_ids));
+    }
+
+    Ok((memberships_by_group, unique_record_ids))
+}
+
 pub(crate) async fn load_protected_networks(
     db: &impl ConnectionTrait,
     group_id: Uuid,
@@ -151,51 +197,26 @@ pub(crate) async fn load_protected_networks(
         return Ok(Vec::new());
     }
 
-    let mut memberships_by_group: Vec<(String, Vec<Uuid>)> =
-        Vec::with_capacity(excluded_groups.len());
-    let mut unique_record_ids: Vec<Uuid> = Vec::new();
-    let mut seen_record_ids: HashSet<Uuid> = HashSet::new();
-
-    for (excluded_group_id, group_name) in excluded_groups {
-        let record_ids = ip_record_group_membership::Entity::find()
-            .select_only()
-            .column(ip_record_group_membership::Column::IpRecordId)
-            .filter(ip_record_group_membership::Column::GroupId.eq(excluded_group_id))
-            .filter(ip_record_group_membership::Column::IsDeleted.eq(false))
-            .into_tuple::<Uuid>()
-            .all(db)
-            .await?;
-        for &record_id in &record_ids {
-            if seen_record_ids.insert(record_id) {
-                unique_record_ids.push(record_id);
-            }
-        }
-        memberships_by_group.push((group_name, record_ids));
-    }
-
+    let names_by_group: HashMap<Uuid, String> = excluded_groups.iter().cloned().collect();
+    let (memberships_by_group, unique_record_ids) =
+        collect_active_membership_ids(db, excluded_groups.into_iter().map(|(id, _)| id)).await?;
     if unique_record_ids.is_empty() {
         return Ok(Vec::new());
     }
 
-    let mut networks_by_id: HashMap<Uuid, IpNet> = HashMap::with_capacity(unique_record_ids.len());
-    for chunk in unique_record_ids.chunks(500) {
-        let rows = ip_record::Entity::find()
-            .select_only()
-            .column(ip_record::Column::Id)
-            .column(ip_record::Column::TargetAddress)
-            .filter(ip_record::Column::Id.is_in(chunk.iter().copied()))
-            .into_tuple::<(Uuid, String)>()
-            .all(db)
-            .await?;
-        for (id, address) in rows {
-            let network =
-                super::support::parse_cidr_or_ip(&address).map_err(|()| AppError::Internal)?;
-            networks_by_id.insert(id, network);
-        }
+    let addresses_by_id = fetch_active_record_addresses_by_ids(db, &unique_record_ids).await?;
+    let mut networks_by_id = HashMap::with_capacity(addresses_by_id.len());
+    for (id, address) in addresses_by_id {
+        let network =
+            super::support::parse_cidr_or_ip(&address).map_err(|()| AppError::Internal)?;
+        networks_by_id.insert(id, network);
     }
 
     let mut protected = Vec::new();
-    for (group_name, record_ids) in memberships_by_group {
+    for (excluded_group_id, record_ids) in memberships_by_group {
+        let group_name = names_by_group
+            .get(&excluded_group_id)
+            .ok_or(AppError::Internal)?;
         for record_id in record_ids {
             let network = networks_by_id
                 .get(&record_id)
@@ -376,34 +397,9 @@ async fn find_matching_excluded_records(
 
     let mut candidates: HashMap<Uuid, String> = HashMap::new();
     if needs_full_banlist_scan {
-        let mut unique_record_ids: Vec<Uuid> = Vec::new();
-        let mut seen_record_ids: HashSet<Uuid> = HashSet::new();
-        for &banlist_id in banlist_ids {
-            let record_ids = ip_record_group_membership::Entity::find()
-                .select_only()
-                .column(ip_record_group_membership::Column::IpRecordId)
-                .filter(ip_record_group_membership::Column::GroupId.eq(banlist_id))
-                .filter(ip_record_group_membership::Column::IsDeleted.eq(false))
-                .into_tuple::<Uuid>()
-                .all(txn)
-                .await?;
-            for record_id in record_ids {
-                if seen_record_ids.insert(record_id) {
-                    unique_record_ids.push(record_id);
-                }
-            }
-        }
-        for chunk in unique_record_ids.chunks(500) {
-            let rows = ip_record::Entity::find()
-                .select_only()
-                .column(ip_record::Column::Id)
-                .column(ip_record::Column::TargetAddress)
-                .filter(ip_record::Column::Id.is_in(chunk.iter().copied()))
-                .into_tuple::<(Uuid, String)>()
-                .all(txn)
-                .await?;
-            candidates.extend(rows);
-        }
+        let (_, unique_record_ids) =
+            collect_active_membership_ids(txn, banlist_ids.iter().copied()).await?;
+        candidates = fetch_active_record_addresses_by_ids(txn, &unique_record_ids).await?;
     } else {
         let exact_vec: Vec<String> = exact_candidates.into_iter().collect();
         for chunk in exact_vec.chunks(500) {
@@ -528,6 +524,23 @@ async fn soft_delete_excluded_memberships(
     }
 
     Ok(webhook_events)
+}
+
+async fn purge_excluded_bans_for_whitelist_entry(
+    txn: &DatabaseTransaction,
+    key: &api_key::Model,
+    client_ip: std::net::IpAddr,
+    whitelist_group_id: Uuid,
+    whitelist_group_name: &str,
+    network: IpNet,
+    now: time::PrimitiveDateTime,
+) -> Result<Vec<WebhookEvent>, AppError> {
+    let banlists = load_excluding_banlists(txn, whitelist_group_id).await?;
+    if banlists.is_empty() {
+        return Ok(Vec::new());
+    }
+    let protected = vec![(network, whitelist_group_name.to_owned())];
+    purge_excluded_bans_for_networks(txn, key, client_ip, &banlists, &protected, now, false).await
 }
 
 /// Retroactively soft-deletes active bans in `banlist_groups` that overlap any network in
@@ -809,13 +822,7 @@ pub(crate) async fn handle_ip_upsert(
     let normalize_v6_48 = !is_whitelist && state.is_ipv6_48_normalization_enabled();
     let stored_address = normalize_ipv6_ban_storage(&payload.target_address, normalize_v6_48);
 
-    let txn = state
-        .db
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?;
+    let txn = crate::db::begin_immediate_txn(&state.db).await?;
     let ban = (!is_whitelist).then_some((&network, stored_address.as_str()));
     let group = resolve_upsert_target_group(
         &txn,
@@ -849,16 +856,16 @@ pub(crate) async fn handle_ip_upsert(
     .await?;
 
     let purge_events = if is_whitelist {
-        let banlists = load_excluding_banlists(&txn, target_group_id).await?;
-        if banlists.is_empty() {
-            Vec::new()
-        } else {
-            let protected = vec![(network, resolved_group_name.clone())];
-            purge_excluded_bans_for_networks(
-                &txn, &key, client_ip, &banlists, &protected, now, false,
-            )
-            .await?
-        }
+        purge_excluded_bans_for_whitelist_entry(
+            &txn,
+            &key,
+            client_ip,
+            target_group_id,
+            &resolved_group_name,
+            network,
+            now,
+        )
+        .await?
     } else {
         Vec::new()
     };
@@ -1095,25 +1102,18 @@ fn empty_ips_response(
     if format_iplist {
         return Json(serde_json::json!({ "ip_list": Vec::<String>::new() })).into_response();
     }
-    if include_total {
-        return Json(IpRecordsEnvelope::<IpRecordResponse> {
-            data: Vec::new(),
-            total: 0,
+    list_items_response(
+        Vec::<IpRecordResponse>::new(),
+        ListResponseOpts {
+            format_iplist: false,
+            format_minimal: false,
+            total: include_total.then_some(0),
+            cursor_mode,
             limit,
             offset,
-            total_pages: 0,
             next_cursor: None,
-        })
-        .into_response();
-    }
-    if cursor_mode {
-        return Json(IpRecordsCursorEnvelope::<IpRecordResponse> {
-            data: Vec::new(),
-            next_cursor: None,
-        })
-        .into_response();
-    }
-    Json(Vec::<IpRecordResponse>::new()).into_response()
+        },
+    )
 }
 
 /// Above this many groups, [`fetch_merged_page`]'s one-query-per-group approach costs more than a
@@ -1968,39 +1968,45 @@ fn membership_ref_from(
 /// `address` is not present in the group and `address` is a bare IPv6 host, this also checks the
 /// normalized `/48` subnet so callers can unban or restore by either the original host IP or the
 /// stored `/48` prefix.
+async fn find_membership_exact(
+    db: &DatabaseTransaction,
+    address: &str,
+    group_id: Uuid,
+) -> Result<Option<(ip_record::Model, ip_record_group_membership::Model)>, AppError> {
+    let Some(record) = ip_record::Entity::find()
+        .filter(ip_record::Column::TargetAddress.eq(address))
+        .one(db)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let Some(membership) = ip_record_group_membership::Entity::find()
+        .filter(ip_record_group_membership::Column::IpRecordId.eq(record.id))
+        .filter(ip_record_group_membership::Column::GroupId.eq(group_id))
+        .one(db)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((record, membership)))
+}
+
 async fn find_membership(
     db: &DatabaseTransaction,
     address: &str,
     group: &ip_group::Model,
     normalize_ipv6_to_48: bool,
 ) -> Result<(ip_record::Model, ip_record_group_membership::Model), AppError> {
-    if let Some(record) = ip_record::Entity::find()
-        .filter(ip_record::Column::TargetAddress.eq(address))
-        .one(db)
-        .await?
-        && let Some(membership) = ip_record_group_membership::Entity::find()
-            .filter(ip_record_group_membership::Column::IpRecordId.eq(record.id))
-            .filter(ip_record_group_membership::Column::GroupId.eq(group.id))
-            .one(db)
-            .await?
-    {
-        return Ok((record, membership));
+    if let Some(found) = find_membership_exact(db, address, group.id).await? {
+        return Ok(found);
     }
 
     if normalize_ipv6_to_48 && group.group_type != "whitelist" {
         let addr_48 = normalize_ipv6_ban_storage(address, true);
         if addr_48 != address
-            && let Some(record) = ip_record::Entity::find()
-                .filter(ip_record::Column::TargetAddress.eq(&addr_48))
-                .one(db)
-                .await?
-            && let Some(membership) = ip_record_group_membership::Entity::find()
-                .filter(ip_record_group_membership::Column::IpRecordId.eq(record.id))
-                .filter(ip_record_group_membership::Column::GroupId.eq(group.id))
-                .one(db)
-                .await?
+            && let Some(found) = find_membership_exact(db, &addr_48, group.id).await?
         {
-            return Ok((record, membership));
+            return Ok(found);
         }
     }
 
@@ -2153,13 +2159,7 @@ pub async fn delete_ip(
     }
 
     let now = crate::time_serde::now_utc();
-    let txn = state
-        .db
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?;
+    let txn = crate::db::begin_immediate_txn(&state.db).await?;
 
     let (record, membership) = find_membership(
         &txn,
@@ -2228,13 +2228,7 @@ pub async fn restore_ip_record(
             AppError::InvalidInput("target_address is required (query or JSON body)".to_owned())
         })?;
     let target_address = normalize_ip_or_cidr(&target_address);
-    let txn = state
-        .db
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?;
+    let txn = crate::db::begin_immediate_txn(&state.db).await?;
     let group = resolve_group_ref(&txn, reference.group_id, reference.group_name.as_deref())
         .await?
         .ok_or(AppError::NotFound)?;
@@ -2264,24 +2258,18 @@ pub async fn restore_ip_record(
     active.deleted_by = Set(None);
     active.update(&txn).await?;
     let purge_events = if group.group_type == "whitelist" {
-        let banlists = load_excluding_banlists(&txn, group.id).await?;
-        if banlists.is_empty() {
-            Vec::new()
-        } else {
-            let network = super::support::parse_cidr_or_ip(&stored_address)
-                .map_err(|()| AppError::Internal)?;
-            let protected = vec![(network, group.name.clone())];
-            purge_excluded_bans_for_networks(
-                &txn,
-                &key,
-                client_ip.0,
-                &banlists,
-                &protected,
-                crate::time_serde::now_utc(),
-                false,
-            )
-            .await?
-        }
+        let network =
+            super::support::parse_cidr_or_ip(&stored_address).map_err(|()| AppError::Internal)?;
+        purge_excluded_bans_for_whitelist_entry(
+            &txn,
+            &key,
+            client_ip.0,
+            group.id,
+            &group.name,
+            network,
+            crate::time_serde::now_utc(),
+        )
+        .await?
     } else {
         Vec::new()
     };
@@ -2921,13 +2909,7 @@ pub async fn batch_records(
     StrictJson(payload): StrictJson<BatchRecordsPayload>,
 ) -> Result<impl IntoResponse, AppError> {
     let parsed_inputs = validate_batch_inputs(&payload.records)?;
-    let txn = state
-        .db
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?;
+    let txn = crate::db::begin_immediate_txn(&state.db).await?;
     let group = resolve_batch_group(&txn, &key, &payload.group_name, payload.mode).await?;
     let is_whitelist = group.group_type == "whitelist";
     let protected = if is_whitelist {

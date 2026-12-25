@@ -12,8 +12,7 @@
 use std::time::Duration;
 
 use sea_orm::{
-    ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait,
+    ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter,
     sea_query::{Expr, ExprTrait, Query},
 };
 use tokio::sync::mpsc;
@@ -92,12 +91,7 @@ pub async fn purge_expired_ip_records(
 
     let threshold = crate::time_serde::now_utc() - time::Duration::days(retention_days);
 
-    let txn = db
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?;
+    let txn = crate::db::begin_immediate_txn(db).await?;
     let result = ip_record_group_membership::Entity::delete_many()
         .filter(ip_record_group_membership::Column::IsDeleted.eq(true))
         .filter(ip_record_group_membership::Column::DeletedAt.is_not_null())
