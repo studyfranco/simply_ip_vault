@@ -112,9 +112,42 @@ jobs:
           curl -fsS --max-time 30 "${curl_common[@]}" -X PUT \
             --upload-file dist/commit.txt "${PKG_BASE}/commit.txt"
 
-          LINK_CODE="$(curl -sS --max-time 30 "${curl_common[@]}" -o "$RESP_FILE" -w '%{http_code}' \
-            -X POST "${PKG_API}/-/link/${REPO_NAME}")"
-          if [[ "$LINK_CODE" != "201" && "$LINK_CODE" != "200" && "$LINK_CODE" != "204" && "$LINK_CODE" != "409" ]]; then
-            echo "Failed to link package to repository (HTTP ${LINK_CODE}): $(cat "$RESP_FILE")" >&2
+          GET_CODE="$(curl -sS --max-time 30 "${curl_common[@]}" -o "$RESP_FILE" -w '%{http_code}' \
+            -X GET "${PKG_API}/latest")"
+          if [[ "$GET_CODE" != "200" ]]; then
+            echo "Failed to inspect latest package metadata (HTTP ${GET_CODE}): $(cat "$RESP_FILE")" >&2
             exit 1
+          fi
+
+          ALREADY_LINKED="$(python3 - "$RESP_FILE" "$REPO_OWNER" "$REPO_NAME" <<'PY'
+          import json
+          import sys
+
+          resp_file, repo_owner, repo_name = sys.argv[1:4]
+          with open(resp_file, "r", encoding="utf-8") as fh:
+              data = json.load(fh)
+
+          repo = data.get("repository") if isinstance(data, dict) else None
+          if isinstance(repo, dict):
+              name = repo.get("name")
+              owner = repo.get("owner") if isinstance(repo.get("owner"), dict) else {}
+              owner_login = owner.get("login")
+              full_name = repo.get("full_name")
+              if name == repo_name and (owner_login == repo_owner or full_name == f"{repo_owner}/{repo_name}"):
+                  print("true")
+                  raise SystemExit(0)
+
+          print("false")
+          PY
+          )"
+
+          if [[ "$ALREADY_LINKED" == "true" ]]; then
+            echo "Package already linked to ${REPO_OWNER}/${REPO_NAME}."
+          else
+            LINK_CODE="$(curl -sS --max-time 30 "${curl_common[@]}" -o "$RESP_FILE" -w '%{http_code}' \
+              -X POST "${PKG_API}/-/link/${REPO_NAME}")"
+            if [[ "$LINK_CODE" != "201" && "$LINK_CODE" != "200" && "$LINK_CODE" != "204" && "$LINK_CODE" != "409" ]]; then
+              echo "Failed to link package to repository (HTTP ${LINK_CODE}): $(cat "$RESP_FILE")" >&2
+              exit 1
+            fi
           fi
