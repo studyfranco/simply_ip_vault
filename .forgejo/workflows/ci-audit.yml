@@ -1,0 +1,41 @@
+name: CI Audit
+"on": [push, pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    runs-on: e2e
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: RustSec audit, forbid chrono and STDD REQ traceability
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -f Cargo.lock ] || cargo generate-lockfile --quiet
+          if chrono_tree="$(cargo tree -i chrono 2>&1)"; then
+            echo "ERROR: forbidden dependency 'chrono' found in dependency tree:" >&2
+            echo "$chrono_tree" >&2
+            exit 1
+          elif [[ "$chrono_tree" != *"did not match any packages"* ]]; then
+            echo "ERROR: failed to inspect dependency tree for 'chrono':" >&2
+            echo "$chrono_tree" >&2
+            exit 1
+          fi
+          cargo audit --deny warnings
+          ./scripts/verify_req_traceability.sh
+      - name: Dispatch Layer 2 (CI E2E) if all peer checks passed
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          API_TOKEN: ${{ github.token }}
+          REG_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          WAIT_CONTEXTS: "CI Rust / rust (push),CI Web / web (push),CI Fmt / fmt (push)"
+          DISPATCH_WORKFLOWS: "ci-e2e.yml"
+          DISPATCH_TARGET_RUN_TITLES: "CI E2E"
+          DISPATCH_REF: "master"
+        run: node scripts/ci-dispatch.mjs

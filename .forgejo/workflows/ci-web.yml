@@ -1,0 +1,34 @@
+name: CI Web
+"on": [push, pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  web:
+    runs-on: e2e
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Static web assets and black-box Python syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s static/index.html
+          test -s static/style.css
+          test -s static/app.js
+          node --check static/app.js
+          PYTHONDONTWRITEBYTECODE=1 python3 -B -m py_compile tests_blackbox/*.py
+      - name: Dispatch Layer 2 (CI E2E) if all peer checks passed
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          API_TOKEN: ${{ github.token }}
+          REG_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          WAIT_CONTEXTS: "CI Rust / rust (push),CI Fmt / fmt (push),CI Audit / audit (push)"
+          DISPATCH_WORKFLOWS: "ci-e2e.yml"
+          DISPATCH_TARGET_RUN_TITLES: "CI E2E"
+          DISPATCH_REF: "master"
+        run: node scripts/ci-dispatch.mjs

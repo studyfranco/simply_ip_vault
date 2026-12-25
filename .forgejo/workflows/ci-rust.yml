@@ -1,63 +1,33 @@
-name: Forgejo Release Package
-"on":
-  push:
-    branches:
-      - master
-  workflow_dispatch:
-
+name: CI Rust
+"on": [push, pull_request]
 permissions:
   contents: read
-
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
-  package:
+  rust:
     runs-on: e2e
     timeout-minutes: 45
-    env:
-      HEAD_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-
-      - name: Audit dependencies and forbid chrono
+      - name: Fetch dependencies
         shell: bash
         run: |
           set -euo pipefail
-          rm -f Cargo.lock && cargo generate-lockfile --quiet
-          if chrono_tree="$(cargo tree -i chrono 2>&1)"; then
-            echo "ERROR: forbidden dependency 'chrono' found in dependency tree:" >&2
-            echo "$chrono_tree" >&2
-            exit 1
-          elif [[ "$chrono_tree" != *"did not match any packages"* ]]; then
-            echo "ERROR: failed to inspect dependency tree for 'chrono':" >&2
-            echo "$chrono_tree" >&2
-            exit 1
-          fi
-          cargo audit --deny warnings
-
-      - name: Build release binary
+          [ -f Cargo.lock ] || cargo generate-lockfile --quiet
+          cargo fetch
+      - name: Clippy, tests and single release build
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid HEAD_SHA: $HEAD_SHA" >&2; exit 1; }
-          if ! cargo build --release --offline --bin simply_ip_vault; then
-            echo "Offline release build failed; retrying without --offline." >&2
-            cargo build --release --bin simply_ip_vault
-          fi
-          rm -rf dist
-          mkdir -p dist
-          BIN_PATH="${CARGO_TARGET_DIR:-target}/release/simply_ip_vault"
-          test -x "$BIN_PATH"
-          cp "$BIN_PATH" dist/simply_ip_vault
-          chmod 0755 dist/simply_ip_vault
-          (cd dist && sha256sum simply_ip_vault > SHA256SUMS)
-          printf '%s' "$HEAD_SHA" > dist/commit.txt
-
-      - name: Publish single latest generic package to Forgejo
+          cargo clippy --all-targets --offline -- -D warnings
+          cargo test --offline --all-targets
+          cargo build --release --offline --bins
+      - name: Publish single-version CI binary for Layer 2 E2E
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
         shell: bash
         env:
           TOKEN: ${{ secrets.REGISTRY_TOKEN }}
@@ -67,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           : "${TOKEN:?Missing REGISTRY_TOKEN}"
-          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid HEAD_SHA: $HEAD_SHA" >&2; exit 1; }
+          [[ "$GITHUB_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "Invalid GITHUB_SHA: $GITHUB_SHA" >&2; exit 1; }
 
           SERVER_ORIGIN="${REGISTRY_HOST%/}"
           if [[ "$SERVER_ORIGIN" != *"://"* ]]; then
@@ -80,42 +50,54 @@ jobs:
           [[ "$REPO_OWNER" =~ ^[A-Za-z0-9._-]+$ && "$REPO_OWNER" != "." && "$REPO_OWNER" != ".." ]] || { echo "Invalid repository owner." >&2; exit 1; }
           [[ "$REPO_NAME" =~ ^[A-Za-z0-9._-]+$ && "$REPO_NAME" != "." && "$REPO_NAME" != ".." ]] || { echo "Invalid repository name." >&2; exit 1; }
 
-          PKG_BASE="${SERVER_ORIGIN}/api/packages/${REPO_OWNER}/generic/${REPO_NAME}/latest"
-          PKG_API="${SERVER_ORIGIN}/api/v1/packages/${REPO_OWNER}/generic/${REPO_NAME}"
+          PKG_BASE="${SERVER_ORIGIN}/api/packages/${REPO_OWNER}/generic/${REPO_NAME}-ci/latest"
+          PKG_API="${SERVER_ORIGIN}/api/v1/packages/${REPO_OWNER}/generic/${REPO_NAME}-ci"
 
-          if [[ "$TOKEN" == *$'\n'* || "$TOKEN" == *$'\r'* || "$TOKEN" == *[[:space:]]* ]]; then
+          if [[ "$TOKEN" == *$'\n'* || "$TOKEN" == *$'\r'* || "$TOKEN" == *[[:space:]]* || "$TOKEN" == *[[:cntrl:]]* ]]; then
             echo "ERROR: REGISTRY_TOKEN contains invalid whitespace or control characters." >&2
             exit 1
           fi
           ESCAPED_TOKEN="${TOKEN//\\/\\\\}"
           ESCAPED_TOKEN="${ESCAPED_TOKEN//\"/\\\"}"
 
-          AUTH_HEADER_FILE="$(mktemp)"
+          umask 077
+          CURL_CFG="$(mktemp)"
+          TMP_COMMIT="$(mktemp)"
+          TMP_SUMS="$(mktemp)"
           RESP_FILE="$(mktemp)"
-          trap 'rm -f -- "$AUTH_HEADER_FILE" "$RESP_FILE"' EXIT
-          chmod 0600 "$AUTH_HEADER_FILE"
-          printf 'header = "Authorization: token %s"\n' "$ESCAPED_TOKEN" > "$AUTH_HEADER_FILE"
+          trap 'rm -f -- "$CURL_CFG" "$TMP_COMMIT" "$TMP_SUMS" "$RESP_FILE"' EXIT
+          chmod 600 "$CURL_CFG"
+          printf 'header = "Authorization: token %s"\n' "$ESCAPED_TOKEN" > "$CURL_CFG"
 
-          curl_common=(--proto '=https' --tlsv1.2 --globoff --connect-timeout 10 --retry 3 --retry-delay 2 --retry-connrefused --config "$AUTH_HEADER_FILE")
+          BIN_PATH="${CARGO_TARGET_DIR:-target}/release/simply_ip_vault"
+          test -x "$BIN_PATH"
+
+          curl_common=(--proto '=https' --tlsv1.2 --globoff --connect-timeout 10 --retry 3 --retry-delay 2 --retry-connrefused -K "$CURL_CFG")
 
           DEL_CODE="$(curl -sS --max-time 30 "${curl_common[@]}" -o "$RESP_FILE" -w '%{http_code}' \
             -X DELETE "${PKG_API}/latest")"
-          if [[ "$DEL_CODE" != "204" && "$DEL_CODE" != "200" && "$DEL_CODE" != "404" ]]; then
-            echo "Failed to delete previous latest package (HTTP ${DEL_CODE}): $(cat "$RESP_FILE")" >&2
+          if [[ "$DEL_CODE" != "200" && "$DEL_CODE" != "204" && "$DEL_CODE" != "404" ]]; then
+            echo "Failed to delete previous CI package (HTTP ${DEL_CODE}): $(cat "$RESP_FILE")" >&2
             exit 1
           fi
 
+          printf '%s' "$GITHUB_SHA" > "$TMP_COMMIT"
+          (
+            cd "${CARGO_TARGET_DIR:-target}/release"
+            sha256sum simply_ip_vault > "$TMP_SUMS"
+          )
+
           curl -fsS --max-time 120 "${curl_common[@]}" -X PUT \
-            --upload-file dist/simply_ip_vault "${PKG_BASE}/simply_ip_vault"
+            --upload-file "$BIN_PATH" "${PKG_BASE}/simply_ip_vault"
           curl -fsS --max-time 30 "${curl_common[@]}" -X PUT \
-            --upload-file dist/SHA256SUMS "${PKG_BASE}/SHA256SUMS"
+            --upload-file "$TMP_SUMS" "${PKG_BASE}/SHA256SUMS"
           curl -fsS --max-time 30 "${curl_common[@]}" -X PUT \
-            --upload-file dist/commit.txt "${PKG_BASE}/commit.txt"
+            --upload-file "$TMP_COMMIT" "${PKG_BASE}/commit.txt"
 
           GET_CODE="$(curl -sS --max-time 30 "${curl_common[@]}" -o "$RESP_FILE" -w '%{http_code}' \
             -X GET "${PKG_API}/latest")"
           if [[ "$GET_CODE" != "200" ]]; then
-            echo "Failed to inspect latest package metadata (HTTP ${GET_CODE}): $(cat "$RESP_FILE")" >&2
+            echo "Failed to inspect CI package metadata (HTTP ${GET_CODE}): $(cat "$RESP_FILE")" >&2
             exit 1
           fi
 
@@ -146,8 +128,18 @@ jobs:
           else
             LINK_CODE="$(curl -sS --max-time 30 "${curl_common[@]}" -o "$RESP_FILE" -w '%{http_code}' \
               -X POST "${PKG_API}/-/link/${REPO_NAME}")"
-            if [[ "$LINK_CODE" != "201" && "$LINK_CODE" != "200" && "$LINK_CODE" != "204" && "$LINK_CODE" != "409" ]]; then
-              echo "Failed to link package to repository (HTTP ${LINK_CODE}): $(cat "$RESP_FILE")" >&2
+            if [[ "$LINK_CODE" != "200" && "$LINK_CODE" != "201" && "$LINK_CODE" != "204" && "$LINK_CODE" != "409" ]]; then
+              echo "Failed to link CI package to repository (HTTP ${LINK_CODE}): $(cat "$RESP_FILE")" >&2
               exit 1
             fi
           fi
+      - name: Dispatch Layer 2 (CI E2E) if all peer checks passed
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          API_TOKEN: ${{ github.token }}
+          REG_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          WAIT_CONTEXTS: "CI Web / web (push),CI Fmt / fmt (push),CI Audit / audit (push)"
+          DISPATCH_WORKFLOWS: "ci-e2e.yml"
+          DISPATCH_TARGET_RUN_TITLES: "CI E2E"
+          DISPATCH_REF: "master"
+        run: node scripts/ci-dispatch.mjs
