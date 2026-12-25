@@ -67,12 +67,11 @@ body {
     width: 100%;
     margin: 0 auto;
     padding: var(--container-padding-y) var(--container-padding-x);
-    transition: opacity var(--transition-slow), transform var(--transition-slow);
+    transition: opacity var(--transition-slow);
 }
 
 .container.hidden {
     opacity: 0;
-    transform: translateY(10px);
     pointer-events: none;
     display: block !important; /* Keep block/layout but hide via opacity */
 }
@@ -1783,7 +1782,8 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
 }
 
 .modal-card-form {
-    max-width: clamp(720px, 64vw, 1040px);
+    width: min(94vw, 820px);
+    max-width: min(clamp(720px, 64vw, 1040px), calc(100vw - 2rem));
     max-height: calc(100vh - 3rem);
     overflow-y: auto;
 }

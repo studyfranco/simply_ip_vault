@@ -76,7 +76,11 @@ async fn bootstrap_master_key(
 
     let plaintext_key = match simply_ip_vault::config::get_secret_or_env(
         simply_ip_vault::config::INITIAL_MASTER_KEY_ENV,
-    ) {
+    )
+    .map_err(|e| {
+        tracing::error!("Refusing to start: {e}");
+        e
+    })? {
         Some(fixed_key) if !fixed_key.is_empty() => {
             // Strict, and fatal. Until this check existed the variable accepted any non-empty
             // string, with the warning below as the only objection — a safeguard that reads like
@@ -102,18 +106,23 @@ async fn bootstrap_master_key(
     };
     // The signing secret follows the same rule as the key itself: deterministic when explicitly
     // provided for test/CI bootstrap, random otherwise.
-    let signing_secret =
-        match simply_ip_vault::config::get_secret_or_env("INITIAL_MASTER_SIGNING_SECRET") {
-            Some(fixed_secret) if !fixed_secret.is_empty() => {
-                tracing::warn!(
-                    "INITIAL_MASTER_SIGNING_SECRET is set: using the provided value as the master \
+    let signing_secret = match simply_ip_vault::config::get_secret_or_env(
+        "INITIAL_MASTER_SIGNING_SECRET",
+    )
+    .map_err(|e| {
+        tracing::error!("Refusing to start: {e}");
+        e
+    })? {
+        Some(fixed_secret) if !fixed_secret.is_empty() => {
+            tracing::warn!(
+                "INITIAL_MASTER_SIGNING_SECRET is set: using the provided value as the master \
                  key's HMAC signing secret instead of generating a random one. Intended for \
                  deterministic test/CI bootstrap only — do not set this in a real deployment."
-                );
-                fixed_secret
-            }
-            _ => simply_ip_vault::crypto::generate_signing_secret(),
-        };
+            );
+            fixed_secret
+        }
+        _ => simply_ip_vault::crypto::generate_signing_secret(),
+    };
 
     let key_hash = api::hash_key(&plaintext_key);
     let stored_signing_secret = cipher.seal(&signing_secret)?;
@@ -261,7 +270,10 @@ fn load_security_config() -> Result<
     // A malformed key stops startup rather than silently degrading to writing signing secrets in
     // the clear. An operator who set `VAULT_ENCRYPTION_KEY` believes their secrets are encrypted,
     // and the moment that belief is wrong is exactly the moment it must not be quiet.
-    let cipher = simply_ip_vault::crypto::SecretCipher::from_env()?;
+    let cipher = simply_ip_vault::crypto::SecretCipher::from_env().map_err(|e| {
+        tracing::error!("Refusing to start: {e}");
+        e
+    })?;
     if cipher.is_encrypting() {
         tracing::info!(
             "VAULT_ENCRYPTION_KEY is set: signing secrets are encrypted at rest \
@@ -317,6 +329,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let db_url = simply_ip_vault::config::get_secret_or_env("DATABASE_URL")
+        .map_err(|e| {
+            tracing::error!("Refusing to start: {e}");
+            e
+        })?
         .unwrap_or_else(|| "sqlite://simply_ip_vault.db?mode=rwc".to_owned());
 
     let (cipher, trusted_proxies) = load_security_config()?;

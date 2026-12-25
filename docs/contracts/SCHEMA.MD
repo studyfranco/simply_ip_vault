@@ -230,7 +230,7 @@ Stores banned or whitelisted IP addresses and CIDR subnets.
 | Field | Type | Attributes | Description |
 | :--- | :--- | :--- | :--- |
 | `id` | `UUID` | Primary Key, Auto-Gen | Unique record identifier |
-| `target_address` | `String` | Not Null, Unique, Indexed | Valid IPv4/IPv6 address or CIDR range (e.g. `192.168.1.50/32`, `2001:db8::/32`), stored exactly as submitted. Unique so re-registration updates the existing row instead of creating a duplicate |
+| `target_address` | `String` | Not Null, Unique, Indexed | Valid IPv4/IPv6 address or CIDR range (e.g. `203.0.113.50/32`, `2001:db8::/32`), stored exactly as submitted. Unique so re-registration updates the existing row instead of creating a duplicate |
 | `cause` | `Text` | Nullable | Reason for adding the IP record |
 | `is_locked` | `Boolean` | Default: `false` | When `true`, the record cannot be modified or deleted through the API regardless of caller permissions. No endpoint currently sets this; it is a manual/administrative safeguard |
 | `created_at` | `DateTimeUtc` | Not Null | Initial insertion timestamp |
@@ -480,8 +480,8 @@ To ensure optimal query performance under high load, the following indexes are m
 5. `ip_records.last_seen_at`: Indexed for temporal filtering (`max_age` / `since` queries).
 5c. `ip_records.target_address`: `UNIQUE`, so one address is exactly one row shared by every group
     that references it. Values are **canonicalised before they reach the column** by
-    `api::normalize_ip_or_cidr`: a single-host prefix is dropped (`1.2.3.4/32` → `1.2.3.4`) and a
-    subnet is **masked to its network address** (`192.168.1.50/24` → `192.168.1.0/24`,
+    `api::normalize_ip_or_cidr`: a single-host prefix is dropped (`192.0.2.4/32` → `192.0.2.4`) and a
+    subnet is **masked to its network address** (`198.51.100.50/24` → `198.51.100.0/24`,
     `2001:db8::fe/64` → `2001:db8::/64`). Two spellings of one network are therefore one row, and the
     UNIQUE constraint does the deduplication rather than leaving it to whoever typed the address.
     `POST /api/records/batch` canonicalises before matching and refuses a batch containing two

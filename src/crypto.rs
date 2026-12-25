@@ -230,6 +230,9 @@ pub enum CryptoError {
     /// The cipher itself failed.
     #[error("Encryption failed")]
     EncryptionFailed,
+    /// A configured secret source (`<VAR>_FILE` or `/run/secrets/<var>`) failed closed.
+    #[error("{0}")]
+    SecretSource(#[from] crate::config::SecretConfigError),
 }
 
 impl From<CryptoError> for AppError {
@@ -282,8 +285,8 @@ impl SecretCipher {
     ///
     /// Returns an error when key material or encoded credential data is invalid.
     pub fn from_env() -> Result<Self, CryptoError> {
-        let primary = crate::config::get_secret_or_env(ENCRYPTION_KEY_ENV);
-        let alias = crate::config::get_secret_or_env(ENCRYPTION_KEY_ENV_ALIAS);
+        let primary = crate::config::get_secret_or_env(ENCRYPTION_KEY_ENV)?;
+        let alias = crate::config::get_secret_or_env(ENCRYPTION_KEY_ENV_ALIAS)?;
         Self::from_env_inputs(primary.as_deref(), alias.as_deref())
     }
 

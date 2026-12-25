@@ -287,19 +287,19 @@ call GET /api/auth/me
 
 # Ban an address into the "fail2ban" group
 call POST /api/ban \
-  '{"target_address": "192.168.1.100", "group_name": "fail2ban", "cause": "SSH brute force"}'
+  '{"target_address": "203.0.113.100", "group_name": "fail2ban", "cause": "SSH brute force"}'
 
 # Whitelist a CIDR range
-call POST /api/white '{"target_address": "10.0.0.0/24", "group_name": "vpn"}'
+call POST /api/white '{"target_address": "198.51.100.0/24", "group_name": "vpn"}'
 
 # List recently-seen banned IPs in specific groups
 call GET "/api/ips?groups=fail2ban,sshd&status=ban&max_age=3600"
 
 # Remove an address from a group
-call DELETE "/api/ips?target_address=192.168.1.100&group_name=fail2ban"
+call DELETE "/api/ips?target_address=203.0.113.100&group_name=fail2ban"
 
 # Create a scoped API key (returns both plaintext_key and signing_secret — copy both)
-call POST /api/keys '{"name": "ci-bot", "bound_ips": "10.0.0.0/8", "can_create_groups": true}'
+call POST /api/keys '{"name": "ci-bot", "bound_ips": "198.51.100.0/24", "can_create_groups": true}'
 ```
 
 ## Project structure
@@ -373,3 +373,6 @@ normative requirements, [`docs/architecture/FILE_MAP.MD`](docs/architecture/FILE
 ## License
 
 GPLv3 — see [LICENSE](LICENSE).
+
+## Last Update
+2026-12-25

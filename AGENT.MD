@@ -163,7 +163,7 @@ reading files directly — do it yourself in that case.
     - *(2026-08-02)* An **unprefixed bare secret** used to be returned verbatim. That was a silent failure mode wearing a compatibility costume — "no recognized prefix" is not evidence of a pre-prefix row, and every other cause is worse. A `v1.plain.` value whose prefix was lost to a botched migration, a truncated column, or a partial write would have had its surviving text fed to `Hmac::new_from_slice` as key material, producing a fleet of `401`s that point at the client rather than at the database.
     - *(2026-08-02, cleanup pass)* The **`aesgcm256:<nonce><ct>`** read path is gone, along with the `aes-gcm` dependency and the SHA-256-of-the-raw-env-text key derivation that fed it. It was a decrypt-only bridge with no writer, kept alive solely for rows predating XChaCha20-Poly1305; keeping a second AEAD and a second key-derivation rule compiled in to serve a format the service can no longer produce is cost without a corresponding risk reduction. `SecretCipher::Sealed` is now a one-field variant holding only the XChaCha20 cipher.
     - **Upgrade note (both retirements):** a deployment still holding an unprefixed **or** an `aesgcm256:` secret must rotate it (`POST /api/keys/{id}/rotate-secret`, master-only) *before* upgrading, or that key stops authenticating with a `500`. Rotation is per key and leaves `key_hash`, `bound_ips`, scopes and all group grants untouched. **Check for stragglers before deploying:** `SELECT id, name, prefix FROM api_keys WHERE signing_secret IS NOT NULL AND signing_secret NOT LIKE 'v1.%';`
-- **CIDR Restriction:** API Keys are bound to CIDR network ranges (`bound_ips`, supporting comma-separated IPv4/IPv6 ranges like `127.0.0.1/32, 10.0.0.0/8, ::/0`). Middleware MUST validate the client's IP against these bounds.
+- **CIDR Restriction:** API Keys are bound to CIDR network ranges (`bound_ips`, supporting comma-separated IPv4/IPv6 ranges like `127.0.0.1/32, 198.51.100.0/24, ::/0`). Middleware MUST validate the client's IP against these bounds.
 - **Resilient IP Extraction:** Do NOT use external IP extraction crates. `X-Forwarded-For`/`X-Real-IP` are honoured **only when the TCP peer is itself a configured `TRUSTED_PROXIES` member**; otherwise the peer address is authoritative. When the peer is trusted, the chain is walked **right to left, skipping hops that are themselves trusted proxies**, stopping at the first untrusted one — rightmost-first is what makes a client-supplied prefix unforgeable, and skipping trusted hops is what makes a *chain* work. Falls back to `ConnectInfo` whenever the headers are absent, unparseable, or name nothing but proxies. `TRUSTED_PROXIES` accepts CIDRs, bare addresses, and **hostnames** (resolved with a 30s positive / 5s negative TTL, so a dead name cannot trigger a lookup per request). An unresolvable entry disables **that entry only** and never the service. This walk is byte-identical to `simply_hook_executor`'s; `scripts/verify_convergence.sh` asserts it.
 - **Listen address:** `BIND_HOST` (or `HOST`) and `PORT`, defaulting to `0.0.0.0:3000`. The host must be a literal IP — resolving a name could yield several addresses with no principled way to choose, and binding the wrong interface is a security problem.
 - **Request body ceiling:** a single router-wide `DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES)` = **3 MiB**, applied outside the `/api` nest so it also covers the static fallback. `middleware::MAX_SIGNED_BODY_BYTES` is *derived from the same constant* — two independently-chosen limits would leave a band of sizes accepted by one layer and refused by the other.
@@ -379,11 +379,11 @@ call() {
 - **Auth check:**
   `call GET /api/auth/me`
 - **Ban an IP (adds it to a banlist group):**
-  `call POST /api/ban '{"target_address": "192.168.1.100/32", "group_name": "fail2ban", "cause": "SSH brute force"}'`
+  `call POST /api/ban '{"target_address": "203.0.113.100/32", "group_name": "fail2ban", "cause": "SSH brute force"}'`
 - **List IPs (Filtered by groups):**
   `call GET "/api/ips?groups=fail2ban,sshd&limit=10"`
 - **Delete IP:**
-  `call DELETE "/api/ips?target_address=192.168.1.100/32&group_name=fail2ban"`
+  `call DELETE "/api/ips?target_address=203.0.113.100/32&group_name=fail2ban"`
 
 Note the query string is **part of the signed target** — see the signing rules in §1. Repeating an identical call within the same second is a replay and returns `401`; wait a second or vary the request.
 

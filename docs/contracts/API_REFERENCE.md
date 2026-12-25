@@ -338,7 +338,7 @@ Parameters may arrive via **query string, JSON body, or both**. Query values win
 DELETE /api/ips
 Content-Type: application/json
 
-{"target_address": "8.8.4.4", "group_name": "fail2ban"}
+{"target_address": "192.0.2.4", "group_name": "fail2ban"}
 ```
 
 | Name | Type | Req. | Description |
@@ -374,7 +374,7 @@ Enqueues an `IP_DELETE` webhook event after the transaction commits, for this gr
 POST /api/ips/restore
 Content-Type: application/json
 
-{"target_address": "8.8.4.4", "group_name": "fail2ban"}
+{"target_address": "192.0.2.4", "group_name": "fail2ban"}
 ```
 
 Clears `is_deleted`, `deleted_at` and `deleted_by` on that membership, so it is indistinguishable
@@ -423,7 +423,7 @@ existing address updates `last_seen_at` rather than failing, and **resurrects** 
 
 | Field | Type | Req. | Description |
 | :--- | :--- | :--- | :--- |
-| `target_address` | string | **yes** | IPv4/IPv6 address or CIDR. Canonicalized: `1.2.3.4/32` → `1.2.3.4`; `192.168.1.50/24` → `192.168.1.0/24` |
+| `target_address` | string | **yes** | IPv4/IPv6 address or CIDR. Canonicalized: `192.0.2.4/32` → `192.0.2.4`; `198.51.100.50/24` → `198.51.100.0/24` |
 | `group_id` | UUID | one of | Target group by id. **Never auto-created** |
 | `group_name` | string | one of | Target group by name. Auto-created if absent and permitted |
 | `cause` | string | no | Free-text reason |
@@ -518,7 +518,7 @@ the caller.
 | Field | Type | Req. | Description |
 | :--- | :--- | :--- | :--- |
 | `name` | string | **yes** | Human-readable name |
-| `bound_ips` | string | no | Comma-separated CIDRs (`127.0.0.1/32,10.0.0.0/8,::/0`). Each is validated |
+| `bound_ips` | string | no | Comma-separated CIDRs (`127.0.0.1/32,198.51.100.0/24,::/0`). Each is validated |
 | `can_manage_keys` | bool | no | **Master-grantable only** (R4) |
 | `can_manage_webhooks` | bool | no | **Master-grantable only** (R4) |
 | `can_create_groups` | bool | no | **Master-grantable only** (R4) |

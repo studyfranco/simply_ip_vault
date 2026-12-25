@@ -466,33 +466,210 @@ pub fn sqlite_file_min_connections() -> u32 {
     })
 }
 
-/// Reads a secret from `<VAR>_FILE`, `/run/secrets/<var_lowercase>`, or `<VAR>`.
-#[must_use]
-pub fn get_secret_or_env(var_name: &str) -> Option<String> {
-    if let Ok(file_path) = std::env::var(format!("{var_name}_FILE")) {
-        let trimmed = file_path.trim();
-        if !trimmed.is_empty()
-            && let Ok(content) = std::fs::read_to_string(trimmed)
+/// Maximum size accepted for a secret loaded from `<VAR>_FILE` or `/run/secrets/<var>`.
+pub const MAX_SECRET_FILE_BYTES: usize = 64 * 1024;
+const MAX_SECRET_FILE_READ: u64 = 64 * 1024 + 1;
+
+/// Failure while resolving a secret from `<VAR>_FILE`, `/run/secrets/<var>`, or `<VAR>`.
+///
+/// Raw file paths and secret contents are intentionally excluded so startup logs never leak host
+/// layout or credential fragments.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("failed to load secret {var_name} from {source_kind}: {reason}")]
+pub struct SecretConfigError {
+    /// Environment variable name being resolved.
+    pub var_name: String,
+    /// Logical source kind (`<VAR>_FILE`, `/run/secrets/<var>`, or `<VAR>`).
+    pub source_kind: &'static str,
+    /// Static failure reason without raw paths or secret material.
+    pub reason: &'static str,
+}
+
+fn open_secret_file_nonblocking(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "riscv64"
+        )
+    ))]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        const LINUX_O_NONBLOCK: i32 = 0o4000;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(LINUX_O_NONBLOCK)
+            .open(path)
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "riscv64"
+        )
+    )))]
+    {
+        std::fs::File::open(path)
+    }
+}
+
+fn read_secret_file_bounded(
+    path: &std::path::Path,
+    var_name: &str,
+    source_kind: &'static str,
+    treat_not_found_as_absent: bool,
+) -> Result<Option<String>, SecretConfigError> {
+    use std::io::Read as _;
+
+    let err = |reason: &'static str| SecretConfigError {
+        var_name: var_name.to_owned(),
+        source_kind,
+        reason,
+    };
+
+    // Open directly (without a prior `metadata()` stat) to avoid stat-then-open TOCTOU races and,
+    // on Linux, pass `O_NONBLOCK` so a FIFO fails closed immediately instead of blocking startup.
+    // Symlinks remain followed so Kubernetes projected secret volume mounts (`key -> ..data/key`)
+    // continue to work; broken symlinks under `/run/secrets/<var>` still fail closed below.
+    let file = match open_secret_file_nonblocking(path) {
+        Ok(file) => file,
+        Err(io_err)
+            if treat_not_found_as_absent && io_err.kind() == std::io::ErrorKind::NotFound =>
         {
-            let trimmed_content = content.trim().to_owned();
-            if !trimmed_content.is_empty() {
-                return Some(trimmed_content);
+            return match std::fs::symlink_metadata(path) {
+                Err(meta_err) if meta_err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Ok(_) => Err(err("file does not exist")),
+                Err(_) => Err(err("file cannot be opened")),
+            };
+        }
+        Err(io_err) if io_err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(err("file does not exist"));
+        }
+        Err(_) => return Err(err("file cannot be opened")),
+    };
+
+    let metadata = file.metadata().map_err(|_| err("file cannot be read"))?;
+    if !metadata.is_file() {
+        return Err(err("path is not a regular file"));
+    }
+    if metadata.len() > MAX_SECRET_FILE_READ - 1 {
+        return Err(err("file exceeds 64 KiB limit"));
+    }
+
+    let mut buf = Vec::new();
+    file.take(MAX_SECRET_FILE_READ)
+        .read_to_end(&mut buf)
+        .map_err(|_| err("file cannot be read"))?;
+    if buf.len() > MAX_SECRET_FILE_BYTES {
+        return Err(err("file exceeds 64 KiB limit"));
+    }
+    let content = String::from_utf8(buf).map_err(|_| err("file is not valid UTF-8"))?;
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return Err(err("file is empty"));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+#[derive(Clone, Copy)]
+enum EnvValue<'a> {
+    Missing,
+    InvalidUtf8,
+    Present(&'a str),
+}
+
+fn env_var_state(name: &str) -> Result<Option<String>, ()> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(()),
+    }
+}
+
+fn as_env_value(state: &Result<Option<String>, ()>) -> EnvValue<'_> {
+    match state {
+        Ok(Some(value)) => EnvValue::Present(value.as_str()),
+        Ok(None) => EnvValue::Missing,
+        Err(()) => EnvValue::InvalidUtf8,
+    }
+}
+
+fn resolve_secret_from_sources(
+    var_name: &str,
+    file_var: EnvValue<'_>,
+    default_path: &std::path::Path,
+    env_var: EnvValue<'_>,
+) -> Result<Option<String>, SecretConfigError> {
+    match file_var {
+        EnvValue::InvalidUtf8 => {
+            return Err(SecretConfigError {
+                var_name: var_name.to_owned(),
+                source_kind: "<VAR>_FILE",
+                reason: "path is not valid UTF-8",
+            });
+        }
+        EnvValue::Present(file_path) => {
+            let trimmed = file_path.trim();
+            if trimmed.is_empty() {
+                return Err(SecretConfigError {
+                    var_name: var_name.to_owned(),
+                    source_kind: "<VAR>_FILE",
+                    reason: "path is empty",
+                });
             }
+            return read_secret_file_bounded(
+                std::path::Path::new(trimmed),
+                var_name,
+                "<VAR>_FILE",
+                false,
+            );
         }
+        EnvValue::Missing => {}
     }
 
+    if let Some(secret) =
+        read_secret_file_bounded(default_path, var_name, "/run/secrets/<var>", true)?
+    {
+        return Ok(Some(secret));
+    }
+
+    match env_var {
+        EnvValue::Missing => Ok(None),
+        EnvValue::InvalidUtf8 => Err(SecretConfigError {
+            var_name: var_name.to_owned(),
+            source_kind: "<VAR>",
+            reason: "value is not valid UTF-8",
+        }),
+        EnvValue::Present(raw) => {
+            let trimmed = raw.trim();
+            Ok((!trimmed.is_empty()).then(|| trimmed.to_owned()))
+        }
+    }
+}
+
+/// Reads a secret from `<VAR>_FILE`, `/run/secrets/<var_lowercase>`, or `<VAR>`.
+///
+/// Fails closed if `<VAR>_FILE` is set to an empty/non-UTF-8/missing/non-regular/unreadable/
+/// oversized (`> 64 KiB`) file or contains only whitespace, and likewise fails closed if
+/// `/run/secrets/<var_lowercase>` returns any error other than `NotFound`.
+///
+/// # Errors
+///
+/// Returns [`SecretConfigError`] without echoing raw file paths or secret contents.
+pub fn get_secret_or_env(var_name: &str) -> Result<Option<String>, SecretConfigError> {
+    let file_var = env_var_state(&format!("{var_name}_FILE"));
     let default_path = format!("/run/secrets/{}", var_name.to_ascii_lowercase());
-    if let Ok(content) = std::fs::read_to_string(&default_path) {
-        let trimmed_content = content.trim().to_owned();
-        if !trimmed_content.is_empty() {
-            return Some(trimmed_content);
-        }
-    }
-
-    std::env::var(var_name)
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
+    let env_var = env_var_state(var_name);
+    resolve_secret_from_sources(
+        var_name,
+        as_env_value(&file_var),
+        std::path::Path::new(&default_path),
+        as_env_value(&env_var),
+    )
 }
 
 /// Environment variable overriding the generated bootstrap master key.
@@ -2018,6 +2195,213 @@ mod tests {
             resolve_client_ip(peer, &headers, &trusted),
             "198.51.100.9".parse::<IpAddr>().unwrap()
         );
+    }
+
+    mod secret_file_tests {
+        use super::*;
+
+        #[test]
+        fn var_file_reads_trimmed_secret_and_overrides_default_and_env() {
+            let dir = tempfile::tempdir().unwrap();
+            let secret_path = dir.path().join("explicit_secret");
+            let default_path = dir.path().join("default_secret");
+            std::fs::write(&secret_path, "  top-secret-value\n").unwrap();
+            std::fs::write(&default_path, "default-value").unwrap();
+
+            let result = resolve_secret_from_sources(
+                "VAULT_ENCRYPTION_KEY",
+                EnvValue::Present(secret_path.to_str().unwrap()),
+                &default_path,
+                EnvValue::Present("env-value"),
+            );
+            assert_eq!(result, Ok(Some("top-secret-value".to_owned())));
+        }
+
+        #[test]
+        fn var_file_fails_closed_without_echoing_path() {
+            let dir = tempfile::tempdir().unwrap();
+            let sentinel = "super-sensitive-secret-path";
+            let missing_path = dir.path().join(sentinel);
+            let empty_path = dir.path().join(format!("{sentinel}-empty"));
+            let large_path = dir.path().join(format!("{sentinel}-large"));
+            let bad_utf8_path = dir.path().join(format!("{sentinel}-utf8"));
+            let subdir = dir.path().join(format!("{sentinel}-dir"));
+            std::fs::write(&empty_path, "   \n\t ").unwrap();
+            std::fs::write(&large_path, vec![b'a'; MAX_SECRET_FILE_BYTES + 1]).unwrap();
+            std::fs::write(&bad_utf8_path, [0xff, 0xfe]).unwrap();
+            std::fs::create_dir(&subdir).unwrap();
+
+            for case in [
+                EnvValue::Present(""),
+                EnvValue::Present("   "),
+                EnvValue::InvalidUtf8,
+                EnvValue::Present(missing_path.to_str().unwrap()),
+                EnvValue::Present(empty_path.to_str().unwrap()),
+                EnvValue::Present(large_path.to_str().unwrap()),
+                EnvValue::Present(bad_utf8_path.to_str().unwrap()),
+                EnvValue::Present(subdir.to_str().unwrap()),
+            ] {
+                let err = resolve_secret_from_sources(
+                    "VAULT_ENCRYPTION_KEY",
+                    case,
+                    &missing_path,
+                    EnvValue::Present("fallback-must-not-be-used"),
+                )
+                .unwrap_err();
+                let rendered = format!("{err} {err:?}");
+                assert!(
+                    !rendered.contains(sentinel)
+                        && !rendered.contains(dir.path().to_str().unwrap()),
+                    "error must not leak raw path: {rendered}"
+                );
+            }
+        }
+
+        #[test]
+        fn var_file_accepts_exact_64_kib_boundary() {
+            let dir = tempfile::tempdir().unwrap();
+            let exact_path = dir.path().join("exact_64k");
+            let payload = "a".repeat(MAX_SECRET_FILE_BYTES);
+            std::fs::write(&exact_path, &payload).unwrap();
+
+            let result = resolve_secret_from_sources(
+                "DATABASE_URL",
+                EnvValue::Present(exact_path.to_str().unwrap()),
+                &dir.path().join("absent"),
+                EnvValue::Missing,
+            );
+            assert_eq!(result, Ok(Some(payload)));
+        }
+
+        #[test]
+        fn default_secret_missing_falls_back_to_env_but_non_not_found_fails_closed() {
+            let dir = tempfile::tempdir().unwrap();
+            let missing_default = dir.path().join("absent_secret");
+            assert_eq!(
+                resolve_secret_from_sources(
+                    "DATABASE_URL",
+                    EnvValue::Missing,
+                    &missing_default,
+                    EnvValue::Present("  sqlite::memory:  "),
+                ),
+                Ok(Some("sqlite::memory:".to_owned()))
+            );
+            assert_eq!(
+                resolve_secret_from_sources(
+                    "DATABASE_URL",
+                    EnvValue::Missing,
+                    &missing_default,
+                    EnvValue::Missing
+                ),
+                Ok(None)
+            );
+            assert!(
+                resolve_secret_from_sources(
+                    "DATABASE_URL",
+                    EnvValue::Missing,
+                    &missing_default,
+                    EnvValue::InvalidUtf8
+                )
+                .is_err()
+            );
+
+            let sentinel = "default-secret-sentinel";
+            let empty_default = dir.path().join(format!("{sentinel}-empty"));
+            let dir_default = dir.path().join(format!("{sentinel}-dir"));
+            std::fs::write(&empty_default, " \n ").unwrap();
+            std::fs::create_dir(&dir_default).unwrap();
+
+            for bad_default in [&empty_default, &dir_default] {
+                let err = resolve_secret_from_sources(
+                    "DATABASE_URL",
+                    EnvValue::Missing,
+                    bad_default,
+                    EnvValue::Present("fallback-must-not-be-used"),
+                )
+                .unwrap_err();
+                assert!(!err.to_string().contains(sentinel), "{err}");
+            }
+
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+
+                let unreadable = dir.path().join(format!("{sentinel}-noperm"));
+                std::fs::write(&unreadable, "secret").unwrap();
+                let mut perms = std::fs::metadata(&unreadable).unwrap().permissions();
+                perms.set_mode(0o000);
+                std::fs::set_permissions(&unreadable, perms).unwrap();
+                let unreadable_err = resolve_secret_from_sources(
+                    "DATABASE_URL",
+                    EnvValue::Missing,
+                    &unreadable,
+                    EnvValue::Present("fallback-must-not-be-used"),
+                );
+                let mut restore = std::fs::metadata(&unreadable).unwrap().permissions();
+                restore.set_mode(0o600);
+                std::fs::set_permissions(&unreadable, restore).unwrap();
+                if nix_is_not_root() {
+                    let err = unreadable_err.unwrap_err();
+                    assert!(!err.to_string().contains(sentinel), "{err}");
+                }
+            }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn symlinks_work_while_broken_symlinks_and_fifos_fail_closed() {
+            use std::os::unix::fs::symlink;
+
+            let dir = tempfile::tempdir().unwrap();
+            let real_secret = dir.path().join("real_secret");
+            let good_link = dir.path().join("good_link");
+            let broken_link = dir.path().join("broken_link");
+            let fifo_path = dir.path().join("secret_fifo");
+            std::fs::write(&real_secret, "  k8s-mounted-secret\n").unwrap();
+            symlink(&real_secret, &good_link).unwrap();
+            symlink(dir.path().join("does_not_exist"), &broken_link).unwrap();
+
+            assert_eq!(
+                resolve_secret_from_sources(
+                    "VAULT_ENCRYPTION_KEY",
+                    EnvValue::Missing,
+                    &good_link,
+                    EnvValue::Missing,
+                ),
+                Ok(Some("k8s-mounted-secret".to_owned()))
+            );
+            assert!(
+                resolve_secret_from_sources(
+                    "VAULT_ENCRYPTION_KEY",
+                    EnvValue::Missing,
+                    &broken_link,
+                    EnvValue::Present("fallback-must-not-be-used"),
+                )
+                .is_err()
+            );
+
+            let status = std::process::Command::new("mkfifo")
+                .arg(&fifo_path)
+                .status()
+                .unwrap();
+            assert!(status.success(), "mkfifo must succeed");
+            let err = resolve_secret_from_sources(
+                "VAULT_ENCRYPTION_KEY",
+                EnvValue::Present(fifo_path.to_str().unwrap()),
+                &dir.path().join("absent"),
+                EnvValue::Present("fallback-must-not-be-used"),
+            )
+            .unwrap_err();
+            assert_eq!(err.reason, "path is not a regular file");
+        }
+
+        #[cfg(unix)]
+        fn nix_is_not_root() -> bool {
+            std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|s| s.lines().find(|l| l.starts_with("Uid:")).map(str::to_owned))
+                .is_none_or(|line| line.split_whitespace().nth(2) != Some("0"))
+        }
     }
 
     mod master_key_tests {
