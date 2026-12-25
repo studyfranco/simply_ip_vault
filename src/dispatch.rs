@@ -1098,6 +1098,26 @@ pub struct WebhookTestResult {
     pub blocked_by_ssrf_filter: bool,
 }
 
+fn webhook_test_failure(error: String, blocked_by_ssrf_filter: bool) -> WebhookTestResult {
+    WebhookTestResult {
+        success: false,
+        status: None,
+        headers: None,
+        body: None,
+        error: Some(error),
+        blocked_by_ssrf_filter,
+    }
+}
+
+fn resolve_dispatch_cipher(
+    result: Result<crate::crypto::SecretCipher, crate::crypto::CryptoError>,
+) -> Result<crate::crypto::SecretCipher, WebhookTestResult> {
+    result.map_err(|e| {
+        error!("Refusing webhook dispatch: invalid encryption configuration: {e}");
+        webhook_test_failure(format!("invalid encryption configuration: {e}"), false)
+    })
+}
+
 /// Dispatches a single, explicit test event to `config`'s target — the live "Test Webhook" action in
 /// the dashboard's webhook editor.
 ///
@@ -1121,8 +1141,10 @@ pub async fn send_test_dispatch(
     config: &webhook_config::Model,
     event: &WebhookEvent,
 ) -> WebhookTestResult {
-    let cipher =
-        crate::crypto::SecretCipher::from_env().unwrap_or(crate::crypto::SecretCipher::Plaintext);
+    let cipher = match resolve_dispatch_cipher(crate::crypto::SecretCipher::from_env()) {
+        Ok(cipher) => cipher,
+        Err(result) => return result,
+    };
     send_test_dispatch_with_privacy(db, &cipher, config, event, allow_private_webhooks()).await
 }
 
@@ -1164,41 +1186,21 @@ async fn prepare_test_dispatch(
 ) -> Result<(PreparedDispatch, reqwest::Client), WebhookTestResult> {
     let prepared = match prepare_dispatch_with_cipher(cipher, config, event) {
         Ok(p) => p,
-        Err(reason) => {
-            return Err(WebhookTestResult {
-                success: false,
-                status: None,
-                headers: None,
-                body: None,
-                error: Some(reason),
-                blocked_by_ssrf_filter: false,
-            });
-        }
+        Err(reason) => return Err(webhook_test_failure(reason, false)),
     };
 
     if let Err(failure) = screen_url(&prepared.target_url, allow_private).await {
         warn!(url = %prepared.target_url, webhook = %config.name, "Test dispatch blocked by SSRF protection");
-        return Err(WebhookTestResult {
-            success: false,
-            status: None,
-            headers: None,
-            body: None,
-            error: Some(failure.reason()),
-            blocked_by_ssrf_filter: true,
-        });
+        return Err(webhook_test_failure(failure.reason(), true));
     }
 
     let client = match build_webhook_client() {
         Ok(c) => c,
         Err(e) => {
-            return Err(WebhookTestResult {
-                success: false,
-                status: None,
-                headers: None,
-                body: None,
-                error: Some(format!("failed to build HTTP client: {e}")),
-                blocked_by_ssrf_filter: false,
-            });
+            return Err(webhook_test_failure(
+                format!("failed to build HTTP client: {e}"),
+                false,
+            ));
         }
     };
 
@@ -1308,10 +1310,10 @@ async fn send_test_dispatch_with_privacy(
 
 /// Runs the background webhook worker, processing events and dispatching HTTP requests
 pub async fn run_webhook_worker(db: DatabaseConnection, rx: Receiver<WebhookEvent>) {
-    let cipher = std::sync::Arc::new(
-        crate::crypto::SecretCipher::from_env().unwrap_or(crate::crypto::SecretCipher::Plaintext),
-    );
-    run_webhook_worker_with_cipher(db, cipher, rx).await;
+    let Ok(cipher) = resolve_dispatch_cipher(crate::crypto::SecretCipher::from_env()) else {
+        return;
+    };
+    run_webhook_worker_with_cipher(db, std::sync::Arc::new(cipher), rx).await;
 }
 
 /// Runs the background webhook worker using the supplied at-rest `cipher` to decrypt stored
@@ -1330,10 +1332,10 @@ pub async fn run_webhook_worker_allowing_private(
     rx: Receiver<WebhookEvent>,
     allow_private: bool,
 ) {
-    let cipher = std::sync::Arc::new(
-        crate::crypto::SecretCipher::from_env().unwrap_or(crate::crypto::SecretCipher::Plaintext),
-    );
-    run_webhook_worker_with_privacy(db, cipher, rx, Some(allow_private)).await;
+    let Ok(cipher) = resolve_dispatch_cipher(crate::crypto::SecretCipher::from_env()) else {
+        return;
+    };
+    run_webhook_worker_with_privacy(db, std::sync::Arc::new(cipher), rx, Some(allow_private)).await;
 }
 
 async fn run_webhook_worker_with_privacy(
@@ -2971,5 +2973,25 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("legacy-raw-key")
         );
+    }
+
+    #[test]
+    fn resolve_dispatch_cipher_fails_closed_on_invalid_config() {
+        let err = resolve_dispatch_cipher(Err(crate::crypto::CryptoError::InvalidKey))
+            .expect_err("invalid encryption config must fail closed rather than downgrade");
+        assert!(!err.success);
+        assert!(!err.blocked_by_ssrf_filter);
+        assert!(
+            err.error
+                .as_deref()
+                .is_some_and(|msg| msg.starts_with("invalid encryption configuration:")),
+            "unexpected error payload: {:?}",
+            err.error
+        );
+
+        assert!(matches!(
+            resolve_dispatch_cipher(Ok(crate::crypto::SecretCipher::Plaintext)),
+            Ok(cipher) if !cipher.is_encrypting()
+        ));
     }
 }
