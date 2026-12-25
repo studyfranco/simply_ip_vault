@@ -1240,6 +1240,31 @@ fn dashboard_assets_exist() {
 }
 
 #[test]
+fn static_assets_contain_no_inline_style_attributes() {
+    for path in ["static/index.html", "static/app.js"] {
+        let content = read(path);
+        let hits: Vec<_> = content
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                let lower = line.to_ascii_lowercase();
+                lower.contains("style=\"")
+                    || lower.contains("style='")
+                    || lower.contains("setattribute(\"style\"")
+                    || lower.contains("setattribute('style'")
+                    || lower.contains(".csstext")
+            })
+            .map(|(idx, line)| format!("{path}:{}: {}", idx + 1, line.trim()))
+            .collect();
+        assert!(
+            hits.is_empty(),
+            "inline style attributes violate strict CSP style-src 'self':\n{}",
+            hits.join("\n")
+        );
+    }
+}
+
+#[test]
 fn every_dom_id_referenced_in_app_js_exists_in_index_html() {
     let js = read("static/app.js");
     let html = read("static/index.html");

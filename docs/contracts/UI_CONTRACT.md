@@ -9,7 +9,7 @@ Single source of truth for the vanilla HTML5/CSS3/JS dashboard under `static/` (
   - `background-color: #383e45;` (`rgb(56, 62, 69)`)
   - `border: 1px solid #565b63;` (`rgb(86, 91, 99)`)
   - Form inputs inside cards use `--bg-input: #17191b`.
-- **Offline asset invariant:** Zero external CDN fonts, stylesheets, scripts, or `data:image/svg+xml` URIs (`tests/source_hygiene.rs`).
+- **Offline asset & CSP invariant:** Zero external CDN fonts, stylesheets, scripts, `data:image/svg+xml` URIs, or inline `style=` HTML attributes (`tests/source_hygiene.rs`). Every HTTP response carries `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `X-Frame-Options: DENY`.
 - **Reveal animation:** `@keyframes fadeIn` MUST remain **opacity-only** (`0 -> 1`, never animating `transform`, which breaks fixed-descendant stacking/hit-testing).
 
 ## 2. Layout & Responsive Viewports
@@ -34,7 +34,7 @@ Keys table rows continue using `.badge.badge-tier.badge-tier-{master|parent|daug
 
 ## 4. Navigation Tabs & RBAC Visibility Matrix
 
-`nav.tab-nav[role="tablist"]` pairs every `.tab-btn[data-tab]` with its panel (`style.display` toggled by `enforceRBACUI()`):
+`nav.tab-nav[role="tablist"]` pairs every `.tab-btn[data-tab]` with its panel (`.hidden` toggled by `enforceRBACUI()`):
 
 | Tab | `data-tab` | Button ID | Master | Parent (`can_manage_keys`) | Bare Daughter |
 | :--- | :--- | :--- | :--- | :--- | :--- |

@@ -1493,6 +1493,10 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
     margin-top: 1rem;
 }
 
+.ml-2 {
+    margin-left: 0.5rem;
+}
+
 .flex {
     display: flex;
 }
@@ -2037,9 +2041,10 @@ dl.kv-grid {
     display: none;
 }
 
-/* Key Lineage modal: one `.lineage-entry` per key (ancestor, target, or child), indented inline by
-   depth (see `lineageEntry()`). `.lineage-current` marks the key the modal was opened for, so it
-   reads as a clear anchor between the ancestor chain above it and the children below. */
+/* Key Lineage modal: one `.lineage-entry` per key (ancestor, target, or child), indented via
+   `.lineage-depth-{0..8}` (see `lineageEntry()`). `.lineage-current` marks the key the modal was
+   opened for, so it reads as a clear anchor between the ancestor chain above it and the children
+   below. */
 .lineage-section-title {
     font-size: 0.7rem;
     font-weight: 600;
@@ -2083,6 +2088,16 @@ dl.kv-grid {
 .lineage-entry-scopes {
     margin-bottom: 0.35rem;
 }
+
+.lineage-depth-0 { margin-left: 0; }
+.lineage-depth-1 { margin-left: 1.25rem; }
+.lineage-depth-2 { margin-left: 2.5rem; }
+.lineage-depth-3 { margin-left: 3.75rem; }
+.lineage-depth-4 { margin-left: 5rem; }
+.lineage-depth-5 { margin-left: 6.25rem; }
+.lineage-depth-6 { margin-left: 7.5rem; }
+.lineage-depth-7 { margin-left: 8.75rem; }
+.lineage-depth-8 { margin-left: 10rem; }
 
 /* ─── Batch Selection Actions ──────────────────────────────── */
 
@@ -2404,6 +2419,7 @@ input[type="checkbox"]:indeterminate::after {
 }
 
 .breakdown-progress-bar {
+    width: 0%;
     height: 100%;
     background: linear-gradient(90deg, var(--accent), #16b37c);
     border-radius: 9999px;

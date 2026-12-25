@@ -6300,3 +6300,51 @@ async fn response_json<T: serde::de::DeserializeOwned>(response: axum::response:
         .unwrap();
     serde_json::from_slice(&body).unwrap()
 }
+
+#[tokio::test]
+async fn security_headers_are_set_on_health_static_and_api_responses() {
+    let db = setup_test_db().await;
+    let (webhook_tx, _rx) = tokio::sync::mpsc::channel(16);
+    let app = create_app(AppState::with_trusted_proxies(db, webhook_tx, Vec::new()));
+
+    for (uri, expected_status) in [
+        ("/health", StatusCode::OK),
+        ("/", StatusCode::OK),
+        ("/api/auth/me", StatusCode::UNAUTHORIZED),
+    ] {
+        let req = inject_connect_info(Request::builder().method("GET").uri(uri))
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), expected_status, "uri={uri}");
+        let headers = response.headers();
+        assert_eq!(
+            headers
+                .get(axum::http::header::CONTENT_SECURITY_POLICY)
+                .and_then(|v| v.to_str().ok()),
+            Some(simply_ip_vault::middleware::CONTENT_SECURITY_POLICY),
+            "missing or mismatched CSP on {uri}"
+        );
+        assert_eq!(
+            headers
+                .get(axum::http::header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff"),
+            "missing nosniff on {uri}"
+        );
+        assert_eq!(
+            headers
+                .get(axum::http::header::REFERRER_POLICY)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-referrer"),
+            "missing Referrer-Policy on {uri}"
+        );
+        assert_eq!(
+            headers
+                .get(axum::http::header::X_FRAME_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("DENY"),
+            "missing X-Frame-Options on {uri}"
+        );
+    }
+}

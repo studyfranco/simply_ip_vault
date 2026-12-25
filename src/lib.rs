@@ -167,6 +167,9 @@ pub fn create_app(state: AppState) -> Router {
         // carry the extractor's status through *with* that shape. The limit is read once at router
         // construction, so it is fixed for the life of the process like every other security bound.
         .layer(DefaultBodyLimit::max(config::max_body_bytes()))
+        .layer(axum::middleware::from_fn(
+            middleware::security_headers_middleware,
+        ))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

@@ -990,42 +990,39 @@ class FirewallClient {
         const auditTab = document.getElementById('audit-tab-btn');
 
         // Manage IPs
-        if (!p.is_master && p.group_permissions.length === 0 && !p.can_create_groups) {
-            manageIpEl.style.display = 'none';
-        } else {
-            manageIpEl.style.display = 'inline-block';
-        }
+        const canManageIps = p.is_master || p.group_permissions.length > 0 || p.can_create_groups;
+        manageIpEl.classList.toggle('hidden', !canManageIps);
 
         // IP Groups tab — kept visible under the same condition that used to gate the whole
         // shared "Administration" tab, since either scope previously implied seeing it.
         const showAdminInfo = p.is_master || p.can_manage_keys || p.can_manage_webhooks;
-        groupsTab.style.display = showAdminInfo ? 'inline-block' : 'none';
+        groupsTab.classList.toggle('hidden', !showAdminInfo);
 
         // Statistiques & Récidive tab
         const analyticsTab = document.getElementById('analytics-tab-btn');
         if (analyticsTab) {
             const showAnalytics = p.is_master || (p.group_permissions && p.group_permissions.length > 0) || p.can_create_groups;
-            analyticsTab.style.display = showAnalytics ? 'inline-block' : 'none';
+            analyticsTab.classList.toggle('hidden', !showAnalytics);
         }
 
         // API Keys & Permissions tab
-        keysTab.style.display = (p.is_master || p.can_manage_keys) ? 'inline-block' : 'none';
+        keysTab.classList.toggle('hidden', !(p.is_master || p.can_manage_keys));
 
         // Webhooks tab
-        webhooksTab.style.display = (p.is_master || p.can_manage_webhooks) ? 'inline-block' : 'none';
+        webhooksTab.classList.toggle('hidden', !(p.is_master || p.can_manage_webhooks));
 
         // Executions tab — same gate as the backend's `list_webhook_executions` (§ ownership is
         // enforced server-side; this only hides a tab that would otherwise show nothing useful to
         // a key that holds neither).
-        executionsTab.style.display = (p.is_master || p.can_manage_webhooks) ? 'inline-block' : 'none';
+        executionsTab.classList.toggle('hidden', !(p.is_master || p.can_manage_webhooks));
 
         // Settings tab — master only
         const settingsTab = document.getElementById('settings-tab-btn');
-        if (settingsTab) settingsTab.style.display = p.is_master ? 'inline-block' : 'none';
+        if (settingsTab) settingsTab.classList.toggle('hidden', !p.is_master);
 
         // Audit Logs Tab — the backend restricts GET /audit-logs to master keys, so hide the tab
         // entirely rather than show it and let every request 403.
-        auditTab.style.display = p.is_master ? 'inline-block' : 'none';
+        auditTab.classList.toggle('hidden', !p.is_master);
 
         // ── Key creation: Parent and Master only ────────────────────────────
         const mayCreateKeys = p.is_master || p.can_manage_keys;
@@ -1272,7 +1269,7 @@ class FirewallClient {
         const ipv6NormEnabled = s.normalize_ipv6_to_48 !== false;
         const ipv6NormControl = `
             <span class="badge ${ipv6NormEnabled ? 'badge-success' : 'badge-timeout'}">${ipv6NormEnabled ? 'enabled (/48 storage)' : 'disabled (exact IPv6)'}</span>
-            <button type="button" class="btn btn-secondary btn-xs" id="toggle-ipv6-48-btn" style="margin-left: 0.5rem;">
+            <button type="button" class="btn btn-secondary btn-xs ml-2" id="toggle-ipv6-48-btn">
                 ${ipv6NormEnabled ? 'Disable /48' : 'Enable /48'}
             </button>
         `;
@@ -2055,12 +2052,13 @@ class FirewallClient {
     /**
      * One entry in the Key Lineage modal: name, tier/scope badges (reusing `renderKeyScopes`, so
      * this view can never show a permission the main table doesn't also show the same way), and
-     * bound IPs. `depth` indents by `1.25rem` per level — inline, not a CSS class, matching how
-     * deeply nested this one entry happens to be without needing a class per depth.
+     * bound IPs. `depth` maps to `.lineage-depth-{0..8}` (`1.25rem` per level) so no inline `style`
+     * attribute is emitted under strict `style-src 'self'`.
      */
     lineageEntry(k, { depth = 0, current = false, connector = false } = {}) {
+        const safeDepth = Math.min(Math.max(0, depth), 8);
         if (k._ghost) {
-            return `<div class="lineage-entry" style="margin-left:${depth * 1.25}rem">
+            return `<div class="lineage-entry lineage-depth-${safeDepth}">
                 <div class="lineage-entry-header">
                     ${connector ? '<span class="lineage-connector">&#8618;</span>' : ''}
                     <span class="text-muted">${escapeHtml(k.name)}</span>
@@ -2070,7 +2068,7 @@ class FirewallClient {
         const boundIps = k.view === 'minimal'
             ? 'hidden (outside your visibility)'
             : (k.bound_ips || 'no restriction');
-        return `<div class="lineage-entry${current ? ' lineage-current' : ''}" style="margin-left:${depth * 1.25}rem">
+        return `<div class="lineage-entry${current ? ' lineage-current' : ''} lineage-depth-${safeDepth}">
             <div class="lineage-entry-header">
                 ${connector ? '<span class="lineage-connector">&#8618;</span>' : ''}
                 <strong>${escapeHtml(k.name)}</strong>
