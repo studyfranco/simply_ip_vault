@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: forgejo-package-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   package:
