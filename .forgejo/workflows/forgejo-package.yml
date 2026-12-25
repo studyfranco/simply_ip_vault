@@ -19,9 +19,25 @@ jobs:
     env:
       HEAD_SHA: ${{ github.sha }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      - name: Audit dependencies and forbid chrono
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f Cargo.lock && cargo generate-lockfile --quiet
+          if chrono_tree="$(cargo tree -i chrono 2>&1)"; then
+            echo "ERROR: forbidden dependency 'chrono' found in dependency tree:" >&2
+            echo "$chrono_tree" >&2
+            exit 1
+          elif [[ "$chrono_tree" != *"did not match any packages"* ]]; then
+            echo "ERROR: failed to inspect dependency tree for 'chrono':" >&2
+            echo "$chrono_tree" >&2
+            exit 1
+          fi
+          cargo audit --deny warnings
 
       - name: Build release binary
         shell: bash
@@ -45,19 +61,42 @@ jobs:
         shell: bash
         env:
           TOKEN: ${{ secrets.REGISTRY_TOKEN }}
-          PKG_BASE: https://oshino.tomidejetsu.ovh/api/packages/fallrik/generic/simply_ip_vault/latest
-          PKG_API: https://oshino.tomidejetsu.ovh/api/v1/packages/fallrik/generic/simply_ip_vault
+          REGISTRY_HOST: ${{ vars.REGISTRY_HOST || github.server_url }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
         run: |
           set -euo pipefail
           : "${TOKEN:?Missing REGISTRY_TOKEN}"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid HEAD_SHA: $HEAD_SHA" >&2; exit 1; }
+
+          SERVER_ORIGIN="${REGISTRY_HOST%/}"
+          if [[ "$SERVER_ORIGIN" != *"://"* ]]; then
+            SERVER_ORIGIN="https://${SERVER_ORIGIN}"
+          fi
+          if [[ "$SERVER_ORIGIN" != https://* || ! "$SERVER_ORIGIN" =~ ^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:[0-9]{1,5})?$ ]]; then
+            echo "ERROR: REGISTRY_HOST must be a valid HTTPS origin." >&2
+            exit 1
+          fi
+          [[ "$REPO_OWNER" =~ ^[A-Za-z0-9._-]+$ && "$REPO_OWNER" != "." && "$REPO_OWNER" != ".." ]] || { echo "Invalid repository owner." >&2; exit 1; }
+          [[ "$REPO_NAME" =~ ^[A-Za-z0-9._-]+$ && "$REPO_NAME" != "." && "$REPO_NAME" != ".." ]] || { echo "Invalid repository name." >&2; exit 1; }
+
+          PKG_BASE="${SERVER_ORIGIN}/api/packages/${REPO_OWNER}/generic/${REPO_NAME}/latest"
+          PKG_API="${SERVER_ORIGIN}/api/v1/packages/${REPO_OWNER}/generic/${REPO_NAME}"
+
+          if [[ "$TOKEN" == *$'\n'* || "$TOKEN" == *$'\r'* || "$TOKEN" == *[[:space:]]* ]]; then
+            echo "ERROR: REGISTRY_TOKEN contains invalid whitespace or control characters." >&2
+            exit 1
+          fi
+          ESCAPED_TOKEN="${TOKEN//\\/\\\\}"
+          ESCAPED_TOKEN="${ESCAPED_TOKEN//\"/\\\"}"
+
           AUTH_HEADER_FILE="$(mktemp)"
           RESP_FILE="$(mktemp)"
           trap 'rm -f -- "$AUTH_HEADER_FILE" "$RESP_FILE"' EXIT
           chmod 0600 "$AUTH_HEADER_FILE"
-          printf 'header = "Authorization: token %s"\n' "$TOKEN" > "$AUTH_HEADER_FILE"
+          printf 'header = "Authorization: token %s"\n' "$ESCAPED_TOKEN" > "$AUTH_HEADER_FILE"
 
-          curl_common=(--connect-timeout 10 --retry 3 --retry-delay 2 --retry-connrefused --config "$AUTH_HEADER_FILE")
+          curl_common=(--proto '=https' --tlsv1.2 --globoff --connect-timeout 10 --retry 3 --retry-delay 2 --retry-connrefused --config "$AUTH_HEADER_FILE")
 
           DEL_CODE="$(curl -sS --max-time 30 "${curl_common[@]}" -o "$RESP_FILE" -w '%{http_code}' \
             -X DELETE "${PKG_API}/latest")"
@@ -74,7 +113,7 @@ jobs:
             --upload-file dist/commit.txt "${PKG_BASE}/commit.txt"
 
           LINK_CODE="$(curl -sS --max-time 30 "${curl_common[@]}" -o "$RESP_FILE" -w '%{http_code}' \
-            -X POST "${PKG_API}/-/link/simply_ip_vault")"
+            -X POST "${PKG_API}/-/link/${REPO_NAME}")"
           if [[ "$LINK_CODE" != "201" && "$LINK_CODE" != "200" && "$LINK_CODE" != "204" && "$LINK_CODE" != "409" ]]; then
             echo "Failed to link package to repository (HTTP ${LINK_CODE}): $(cat "$RESP_FILE")" >&2
             exit 1

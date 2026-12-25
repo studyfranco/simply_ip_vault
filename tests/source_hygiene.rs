@@ -1900,10 +1900,179 @@ fn the_offline_asset_check_rejects_external_resources_and_svg_data_uris() {
     }
 }
 
+fn strip_matching_quotes(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
+}
+
+fn split_yaml_flow_entries(line: &str) -> Vec<&str> {
+    let mut entries = Vec::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut start = 0;
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && in_double {
+            escaped = true;
+            continue;
+        }
+        if ch == '\'' && !in_double {
+            in_single = !in_single;
+        } else if ch == '"' && !in_single {
+            in_double = !in_double;
+        } else if !in_single && !in_double && matches!(ch, '{' | '}' | ',') {
+            let segment = line[start..idx].trim();
+            if !segment.is_empty() {
+                entries.push(segment);
+            }
+            start = idx + ch.len_utf8();
+        }
+    }
+    let tail = line[start..].trim();
+    if !tail.is_empty() {
+        entries.push(tail);
+    }
+    entries
+}
+
+fn strip_yaml_list_marker(raw: &str) -> &str {
+    let trimmed = raw.trim_start_matches([' ', '\t']);
+    if let Some(rest) = trimmed.strip_prefix('-')
+        && rest.starts_with([' ', '\t'])
+    {
+        rest.trim_start_matches([' ', '\t'])
+    } else {
+        trimmed
+    }
+}
+
+fn yaml_key_value(entry: &str) -> Option<(&str, &str)> {
+    let trimmed = strip_yaml_list_marker(entry);
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (idx, ch) in trimmed.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && in_double {
+            escaped = true;
+            continue;
+        }
+        if ch == '\'' && !in_double {
+            in_single = !in_single;
+        } else if ch == '"' && !in_single {
+            in_double = !in_double;
+        } else if ch == ':' && !in_single && !in_double {
+            let key = strip_matching_quotes(&trimmed[..idx]);
+            let val = trimmed[idx + 1..].trim();
+            return Some((key, val));
+        }
+    }
+    None
+}
+
+fn is_lower_hex(value: &str, expected_len: usize) -> bool {
+    value.len() == expected_len
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn has_audit_ignore_key(source: &str) -> bool {
+    source.lines().any(|raw| {
+        let line = strip_yaml_comment(raw);
+        split_yaml_flow_entries(&line).into_iter().any(|entry| {
+            let entry = strip_yaml_list_marker(entry);
+            if let Some((key, val)) = yaml_key_value(entry)
+                && key == "ignore"
+            {
+                return val != "[]";
+            }
+            if let Some((key, val)) = entry.split_once('=')
+                && strip_matching_quotes(key) == "ignore"
+            {
+                return val.trim() != "[]";
+            }
+            false
+        })
+    })
+}
+
+fn audit_command_violations(source: &str) -> Vec<(usize, String)> {
+    let mut violations = Vec::new();
+    for (idx, raw) in source.lines().enumerate() {
+        let line = strip_yaml_comment(raw);
+        if !line.contains("cargo audit") {
+            continue;
+        }
+        if line.contains("cargo audit --version") {
+            continue;
+        }
+        if line.contains("--ignore") {
+            violations.push((idx + 1, "cargo audit uses --ignore".to_owned()));
+        }
+        if !line.contains("--deny warnings")
+            && !line.contains("detected vulnerabilities")
+            && !line.contains("passed cleanly")
+            && !line.contains("Running cargo audit")
+            && !line.contains("cargo audit subcommand")
+        {
+            violations.push((idx + 1, "cargo audit missing --deny warnings".to_owned()));
+        }
+    }
+    violations
+}
+
+fn workflow_bypass_violations(source: &str) -> Vec<(usize, String)> {
+    let mut violations = Vec::new();
+    for (idx, raw) in source.lines().enumerate() {
+        let line = strip_yaml_comment(raw);
+        let trimmed = strip_yaml_list_marker(&line);
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((key, val)) = yaml_key_value(trimmed) {
+            if key == "continue-on-error" && val == "true" {
+                violations.push((idx + 1, "continue-on-error: true".to_owned()));
+            }
+            if key == "if" && val == "false" {
+                violations.push((idx + 1, "if: false".to_owned()));
+            }
+        }
+        if trimmed.contains("set +e") {
+            violations.push((idx + 1, "set +e".to_owned()));
+        }
+        let suppresses_error = trimmed.contains("|| true") || trimmed.contains("|| :");
+        if suppresses_error
+            && ["cargo ", "pre_push.sh", "test_e2e.sh", "run_blackbox.py"]
+                .iter()
+                .any(|cmd| trimmed.contains(cmd))
+        {
+            violations.push((idx + 1, trimmed.to_owned()));
+        }
+    }
+    violations
+}
+
 #[test]
 fn audit_checks_have_no_advisory_exceptions() {
     let mut paths = files(".github/workflows", &[], true);
+    paths.extend(files(".forgejo/workflows", &[], true));
     paths.extend(files("scripts", &[], true));
+    paths.extend(files(".githooks", &[], true));
     paths.push(".cargo/audit.toml".to_owned());
 
     for path in paths {
@@ -1929,20 +2098,153 @@ fn audit_checks_have_no_advisory_exceptions() {
             }
         } else {
             assert!(
-                !source.lines().any(|line| {
-                    let line = line.trim_start();
-                    let Some(value) = line.strip_prefix("ignore").map(str::trim_start) else {
-                        return false;
-                    };
-                    value.starts_with(':')
-                        || value
-                            .strip_prefix('=')
-                            .is_some_and(|list| list.trim() != "[]")
-                }),
+                !has_audit_ignore_key(&source),
                 "{path} contains an audit ignore setting"
             );
+            let cmd_violations = audit_command_violations(&source);
+            assert_eq!(
+                cmd_violations,
+                Vec::new(),
+                "{path} has non-compliant cargo audit invocations: {cmd_violations:?}"
+            );
+            if path.starts_with(".github/workflows/") || path.starts_with(".forgejo/workflows/") {
+                let bypasses = workflow_bypass_violations(&source);
+                assert_eq!(
+                    bypasses,
+                    Vec::new(),
+                    "{path} contains CI bypasses: {bypasses:?}"
+                );
+            }
         }
     }
+}
+
+fn unpinned_workflow_actions(source: &str) -> Vec<(usize, String)> {
+    let mut violations = Vec::new();
+    for (idx, raw) in source.lines().enumerate() {
+        let line = strip_yaml_comment(raw);
+        for entry in split_yaml_flow_entries(&line) {
+            let Some((key, raw_val)) = yaml_key_value(entry) else {
+                continue;
+            };
+            if key != "uses" {
+                continue;
+            }
+            let value = strip_matching_quotes(raw_val).trim();
+            if value.starts_with("./") {
+                continue;
+            }
+            if let Some(image) = value.strip_prefix("docker://") {
+                let pinned = image
+                    .rsplit_once("@sha256:")
+                    .is_some_and(|(name, digest)| !name.is_empty() && is_lower_hex(digest, 64));
+                if !pinned {
+                    violations.push((idx + 1, value.to_owned()));
+                }
+                continue;
+            }
+            let is_pinned = value.rsplit_once('@').is_some_and(|(action, reference)| {
+                let segments: Vec<_> = action.split('/').collect();
+                segments.len() >= 2
+                    && segments
+                        .iter()
+                        .all(|s| !s.is_empty() && !s.chars().any(char::is_whitespace))
+                    && is_lower_hex(reference, 40)
+            });
+            if !is_pinned {
+                violations.push((idx + 1, value.to_owned()));
+            }
+        }
+    }
+    violations
+}
+
+fn strip_yaml_comment(raw: &str) -> String {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut prev = None;
+    for (idx, ch) in raw.char_indices() {
+        if escaped {
+            escaped = false;
+            prev = Some(ch);
+            continue;
+        }
+        if ch == '\\' && in_double {
+            escaped = true;
+            prev = Some(ch);
+            continue;
+        }
+        if ch == '\'' && !in_double {
+            in_single = !in_single;
+        } else if ch == '"' && !in_single {
+            in_double = !in_double;
+        } else if ch == '#'
+            && !in_single
+            && !in_double
+            && (idx == 0 || prev.is_some_and(char::is_whitespace))
+        {
+            return raw[..idx].to_owned();
+        }
+        prev = Some(ch);
+    }
+    raw.to_owned()
+}
+
+#[test]
+fn workflows_pin_actions_to_full_commit_sha() {
+    let mut paths = files(".github/workflows", &["yml", "yaml"], true);
+    paths.extend(files(".forgejo/workflows", &["yml", "yaml"], true));
+    assert!(!paths.is_empty(), "expected CI workflow files");
+
+    for path in paths {
+        let violations = unpinned_workflow_actions(&read(&path));
+        assert_eq!(
+            violations,
+            Vec::new(),
+            "{path} contains unpinned workflow actions: {violations:?}"
+        );
+    }
+}
+
+#[test]
+fn the_workflow_pin_check_rejects_unpinned_or_branch_actions() {
+    let bad = "\
+steps:
+  - uses: actions/checkout@main
+  - uses: dtolnay/rust-toolchain@stable
+  - uses: 'actions/upload-artifact@v4'
+  - uses: taiki-e/install-action@cargo-audit
+  - uses: actions/checkout@11D5960A326750D5838078E36CF38B85AF677262 # uppercase
+  -\tuses: actions/checkout@v4
+  - \"uses\": actions/checkout@v4
+  - { name: bad, 'uses': 'actions/checkout@main' }
+  - uses: docker://alpine:3.20
+  - uses: invalid@11d5960a326750d5838078e36cf38b85af677262
+";
+    assert_eq!(unpinned_workflow_actions(bad).len(), 10);
+
+    let good = "\
+steps:
+  - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+  - uses: ./local-action
+  - uses: docker://alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+";
+    assert_eq!(unpinned_workflow_actions(good), Vec::new());
+
+    assert!(has_audit_ignore_key("- ignore: [RUSTSEC-2026-0001]"));
+    assert!(has_audit_ignore_key(
+        "{ \"ignore\": [\"RUSTSEC-2026-0001\"] }"
+    ));
+    assert!(!has_audit_ignore_key("ignore: []"));
+    assert_eq!(
+        audit_command_violations("cargo audit --ignore \"$ADV\"").len(),
+        2
+    );
+    assert_eq!(
+        workflow_bypass_violations("  - continue-on-error: true\n  run: cargo test || true").len(),
+        2
+    );
 }
 
 #[test]

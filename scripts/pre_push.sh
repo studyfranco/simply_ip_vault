@@ -18,8 +18,17 @@ if ! grep -Eq '^test result: ok\.' "$test_log" ||
     exit 1
 fi
 
-[ -f Cargo.lock ] || cargo generate-lockfile --quiet
+rm -f Cargo.lock && cargo generate-lockfile --quiet
+if chrono_tree="$(cargo tree -i chrono 2>&1)"; then
+    echo "ERROR: forbidden dependency 'chrono' found in dependency tree:" >&2
+    echo "$chrono_tree" >&2
+    exit 1
+elif [[ "$chrono_tree" != *"did not match any packages"* ]]; then
+    echo "ERROR: failed to inspect dependency tree for 'chrono':" >&2
+    echo "$chrono_tree" >&2
+    exit 1
+fi
 cargo audit --deny warnings
-bash -n scripts/test_e2e.sh scripts/verify_req_traceability.sh
+bash -n scripts/test_e2e.sh scripts/pre_push.sh scripts/verify_req_traceability.sh
 PYTHONDONTWRITEBYTECODE=1 python3 -B -m py_compile tests_blackbox/*.py
 ./scripts/verify_req_traceability.sh

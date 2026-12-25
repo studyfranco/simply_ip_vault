@@ -6,21 +6,26 @@ on:
   pull_request:
     branches: [ "master" ]
 
+permissions:
+  contents: read
+
 jobs:
   quality-and-traceability:
     name: Stage 1 & 2 - Format, Lint, Audit, Traceability
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
       - name: Install cargo-audit
-        run: which cargo-audit || cargo install cargo-audit --locked
+        run: command -v cargo-audit >/dev/null 2>&1 || cargo install cargo-audit --locked
 
       - name: Check formatting and Clippy
         run: |
@@ -29,7 +34,16 @@ jobs:
 
       - name: Dependency audit
         run: |
-          [ -f Cargo.lock ] || cargo generate-lockfile --quiet
+          rm -f Cargo.lock && cargo generate-lockfile --quiet
+          if chrono_tree="$(cargo tree -i chrono 2>&1)"; then
+            echo "ERROR: forbidden dependency 'chrono' found in dependency tree:" >&2
+            echo "$chrono_tree" >&2
+            exit 1
+          elif [[ "$chrono_tree" != *"did not match any packages"* ]]; then
+            echo "ERROR: failed to inspect dependency tree for 'chrono':" >&2
+            echo "$chrono_tree" >&2
+            exit 1
+          fi
           cargo audit --deny warnings
 
       - name: Black-box Python syntax and STDD REQ traceability check
@@ -43,15 +57,17 @@ jobs:
     needs: quality-and-traceability
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
       - name: Install cargo-audit
-        run: which cargo-audit || cargo install cargo-audit --locked
+        run: command -v cargo-audit >/dev/null 2>&1 || cargo install cargo-audit --locked
 
       - name: Run full Rust pre-push gate
         run: ./scripts/pre_push.sh
@@ -62,10 +78,12 @@ jobs:
     needs: unit-and-integration
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Install CI packages (jq, zip, and Chromium if needed)
         run: |
