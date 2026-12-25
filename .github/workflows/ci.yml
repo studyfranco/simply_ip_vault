@@ -3,8 +3,22 @@ name: CI
 on:
   push:
     branches: [ "master" ]
+    tags: [ 'v*.*.*' ]
+    paths-ignore:
+      - 'README.md'
+      - 'AGENT.MD'
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.svg'
   pull_request:
     branches: [ "master" ]
+    paths-ignore:
+      - 'README.md'
+      - 'AGENT.MD'
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.svg'
+  workflow_dispatch:
 
 permissions:
   contents: read

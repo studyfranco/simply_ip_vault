@@ -1,0 +1,73 @@
+name: CI Docs
+"on":
+  push:
+    branches: [master]
+    paths:
+      - 'README.md'
+      - 'AGENT.MD'
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.svg'
+  pull_request:
+    branches: [master]
+    paths:
+      - 'README.md'
+      - 'AGENT.MD'
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.svg'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  docs:
+    runs-on: e2e
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Verify documentation and SVG hygiene
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s README.md
+          test -s AGENT.MD
+          test -s docs/INDEX.md
+
+          python3 - <<'PY'
+          import subprocess
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root_files = subprocess.check_output(
+              ["git", "ls-files", "-z"], text=False
+          ).split(b"\0")
+
+          bad_md = []
+          svg_files = []
+          for raw in root_files:
+              if not raw:
+                  continue
+              path = raw.decode("utf-8")
+              if "/" not in path and path.lower().endswith(".md") and path not in ("README.md", "AGENT.MD"):
+                  bad_md.append(path)
+              if path.lower().endswith(".svg"):
+                  svg_files.append(path)
+
+          if bad_md:
+              print(f"ERROR: forbidden working markdown file(s) at repo root: {', '.join(bad_md)}", file=sys.stderr)
+              raise SystemExit(1)
+
+          for svg in svg_files:
+              ET.parse(svg)
+          print(f"Checked docs hygiene: 0 forbidden root .md files, {len(svg_files)} valid SVG file(s).")
+          PY
+      - name: Verify STDD REQ traceability
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/verify_req_traceability.sh
