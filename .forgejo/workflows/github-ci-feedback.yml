@@ -34,7 +34,7 @@ jobs:
       - name: Poll GitHub Actions and collect full report
         env:
           GITHUB_CI_TOKEN: ${{ secrets.TOKEN_CI_GITHUB }}
-          GITHUB_REPO: ${{ inputs.repo || vars.GITHUB_REPO || format('{0}/{1}', github.repository_owner, github.event.repository.name) }}
+          GITHUB_REPO: ${{ inputs.repo || vars.GITHUB_REPO || format('studyfranco/{0}', github.event.repository.name) }}
           GITHUB_SHA: ${{ inputs.sha || github.sha }}
           GITHUB_MIN_RUNS: ${{ github.ref_type == 'tag' && '1' || '2' }}
         run: |
