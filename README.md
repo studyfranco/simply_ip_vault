@@ -304,6 +304,8 @@ call POST /api/keys '{"name": "ci-bot", "bound_ips": "198.51.100.0/24", "can_cre
 
 ## Project structure
 
+![simply_ip_vault architecture](docs/assets/architecture.svg)
+
 ```
 src/
 ├── main.rs              process entry point: startup order, graceful shutdown, master bootstrap
@@ -351,7 +353,7 @@ boundaries — including what each file must deliberately *not* contain.
 
 ```bash
 cargo check --all-targets            # compile everything, including tests
-cargo test --locked                  # unit + integration + source_hygiene tests
+cargo test                           # unit + integration + source_hygiene tests
 cargo clippy --all-targets -- -D warnings
 ./scripts/pre_push.sh                # fmt, clippy, workspace tests, cargo audit, REQ traceability
 ./scripts/verify_req_traceability.sh # 100% REQ-001..REQ-015 mapping & CI 4-stage gate check

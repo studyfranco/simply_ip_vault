@@ -4,14 +4,19 @@ services:
   simply-ip-vault:
     build: .
     container_name: simply_ip_vault
+    # Rootless-compatible image (no hardcoded USER in Dockerfile).
+    # Uncomment and match the host owner of ./data to run without root:
+    # user: "1000:1000"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - DATABASE_URL=sqlite://data/simply_ip_vault.db?mode=rwc
       - RUST_LOG=info
     volumes:
       - ./data:/app/data
     restart: unless-stopped
+    # For east-west isolation in production, attach to an internal `isolate` network
+    # (`internal: true`) and remove `ports:` in favor of a reverse proxy or loopback override.
     # Mirrors the Dockerfile's HEALTHCHECK so `docker compose ps` reports health even when the image
     # is overridden. `/ready` is unauthenticated by design — see src/api/system.rs — so the probe
     # needs no credential baked into the compose file, which is the whole reason it can exist here.

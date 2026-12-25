@@ -23,4 +23,5 @@ Only [`README.md`](../README.md) and [`AGENT.MD`](../AGENT.MD) live at the repos
 - [`docs/contracts/SCHEMA.MD`](contracts/SCHEMA.MD) — SQL-agnostic SeaORM database schema, relations, FKs, and indexes
 - [`docs/contracts/UI_CONTRACT.md`](contracts/UI_CONTRACT.md) — KDE Plasma Breeze Dark dashboard UI contract, 8-tab matrix, `.identity-pill`, modals, subpath safety
 - [`docs/architecture/FILE_MAP.MD`](architecture/FILE_MAP.MD) — Source, migration, test, static asset, and script architecture index
+- [`docs/assets/architecture.svg`](assets/architecture.svg) — SVG architecture and network-boundary diagram embedded in `README.md`
 - [`.agents/skills/use-ip-vault/SKILL.md`](../.agents/skills/use-ip-vault/SKILL.md) — Agent operational playbook for driving the `simply_ip_vault` API

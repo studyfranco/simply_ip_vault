@@ -19,7 +19,7 @@ RUN set -x \
 RUN cargo build --release
 
 # Runtime stage
-FROM ghcr.io/studyfranco/docker-baseimages-debian:testing
+FROM docker-baseimages-debian:testing-minimal
 
 RUN set -x \
     && apt update \
@@ -56,5 +56,6 @@ ENV ALLOW_PRIVATE_WEBHOOKS=false
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD curl -fsS http://127.0.0.1:3000/ready || exit 1
 
+# Rootless-compatible image (no hardcoded USER): set `user:` in docker-compose.yml when running non-root.
 # Define command
 CMD ["simply_ip_vault"]
