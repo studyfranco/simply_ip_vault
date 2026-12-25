@@ -1,0 +1,57 @@
+name: GitHub Actions CI Feedback
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: 'GitHub target repository (owner/repo)'
+        required: false
+        default: ''
+      sha:
+        description: 'Commit SHA to inspect (defaults to triggering commit)'
+        required: false
+        default: ''
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  github-ci-feedback:
+    runs-on: python
+    timeout-minutes: 70
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Poll GitHub Actions and collect full report
+        env:
+          GITHUB_CI_TOKEN: ${{ secrets.TOKEN_CI_GITHUB }}
+          GITHUB_REPO: ${{ inputs.repo || vars.GITHUB_REPO || format('{0}/{1}', github.repository_owner, github.event.repository.name) }}
+          GITHUB_SHA: ${{ inputs.sha || github.sha }}
+          GITHUB_MIN_RUNS: ${{ github.ref_type == 'tag' && '1' || '2' }}
+        run: |
+          python3 -uB .forgejo/scripts/fetch_github_ci.py \
+            --api-base https://api.github.com \
+            --output-dir forgejo-ci-report \
+            --mirror-timeout 300 \
+            --run-timeout 3600 \
+            --poll-interval 15 \
+            --min-runs "$GITHUB_MIN_RUNS" \
+            --log-tail-lines 120
+
+      - name: Upload GitHub CI report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: github-ci-report
+          path: forgejo-ci-report
+          if-no-files-found: warn
+          retention-days: 14
